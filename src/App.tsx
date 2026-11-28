@@ -1,10 +1,13 @@
 import React, { useEffect } from 'react';
 import { Store, ScanSearch, Wrench } from 'lucide-react';
 import { AppraisalBenchPanel } from './components/AppraisalBenchPanel';
+import { CodexModal } from './components/CodexModal';
 import { EndingModal } from './components/EndingModal';
+import { FactionsEndingsModal } from './components/FactionsEndingsModal';
 import { NightSummaryModal } from './components/NightSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RaidOverlay } from './components/RaidOverlay';
+import { SmugglerOrdersModal } from './components/SmugglerOrdersModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { WindowCounterPanel } from './components/WindowCounterPanel';
@@ -13,7 +16,7 @@ import { useGameStore } from './store/useGameStore';
 import type { MobileTabId } from './types/game';
 
 /**
- * 《星艦重刑艙：可能是拆的》主應用程式殼層
+ * 《星艦重刑艙：可能是拆的》v3 主應用程式殼層
  * - 嚴格遵循 100dvw × 100dvh 零溢出規格
  * - 桌面（lg >= 1024px）：三欄式櫃檯佈局（5 : 3 : 4）
  * - 手機（< 1024px）：單頁 App 三區底部大拇指導覽佈局
@@ -41,7 +44,7 @@ export const App: React.FC = () => {
     }
   }, [startNewGame]);
 
-  // 15 秒 AI 典獄長查房突襲倒數計時器
+  // AI 典獄長查房突襲倒數計時器（15 秒 / 裝皮下鉛板延長至 22 秒）
   useEffect(() => {
     if (!raidActive) return;
     const timer = window.setInterval(() => {
@@ -72,7 +75,7 @@ export const App: React.FC = () => {
     },
     {
       id: 'workshop',
-      label: raidActive ? '倉庫藏暗格!' : '黑工坊/倉庫',
+      label: raidActive ? '藏暗格/EMP!' : '黑工坊/倉庫',
       icon: <Wrench className="h-4 w-4" aria-hidden="true" />,
     },
   ];
@@ -82,7 +85,7 @@ export const App: React.FC = () => {
       {/* 頂部固定 HUD */}
       <TopHud />
 
-      {/* 15 秒 AI 查房突襲控制條與閃爍紅框 */}
+      {/* AI 查房突襲控制條與閃爍紅框（支援 EMP 手雷癱瘓） */}
       <RaidOverlay />
 
       {/* 桌面三欄佈局（lg >= 1024px） */}
@@ -134,7 +137,10 @@ export const App: React.FC = () => {
         })}
       </nav>
 
-      {/* 日結與終局覆蓋視窗 */}
+      {/* v3 圖鑑成就、派系終局、紅雀拍賣與日結終局視窗 */}
+      <CodexModal />
+      <FactionsEndingsModal />
+      <SmugglerOrdersModal />
       <NightSummaryModal />
       <EndingModal />
       <OfflineIndicator />
@@ -143,3 +149,4 @@ export const App: React.FC = () => {
 };
 
 export default App;
+

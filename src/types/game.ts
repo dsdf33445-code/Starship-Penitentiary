@@ -1,11 +1,19 @@
 /**
- * 《星艦重刑艙：可能是拆的》核心型別定義
- * 集中管理遊戲狀態、商品、派系、特質、工坊與終局資料結構。
+ * 《星艦重刑艙：可能是拆的》v3 核心型別定義
+ * 涵蓋 8 大角色、22 種商品圖鑑、高利貸當票、盲盒、紅雀拍賣大單、黑醫改造、每日事件與圖鑑成就。
  */
 
 export type ScreenPhase = 'title' | 'playing' | 'night_summary' | 'gameover';
 
-export type FactionId = 'warden' | 'iron' | 'noble' | 'rebel';
+export type FactionId =
+  | 'warden'
+  | 'iron'
+  | 'noble'
+  | 'rebel'
+  | 'wang'
+  | 'doc'
+  | 'smuggler'
+  | 'scavenger';
 
 export type ItemCategory = 'consumable' | 'cyber_arms' | 'bio_hydro' | 'contraband';
 
@@ -17,7 +25,7 @@ export type AppraisalToolId = 'spectral' | 'serial' | 'voltage';
 
 export type MobileTabId = 'counter' | 'appraisal' | 'workshop';
 
-export type RightPanelTabId = 'workshop' | 'warehouse' | 'stash' | 'wholesale';
+export type RightPanelTabId = 'workshop' | 'warehouse' | 'stash' | 'wholesale' | 'pawn_mods';
 
 export type TraitId =
   | 'penniless'
@@ -39,6 +47,24 @@ export type WorkshopTrackId =
 
 export type EndingId = 'escape_pod' | 'new_king' | 'rebel_uprising' | 'oxygen_zero';
 
+export type CyberModId = 'auto_eye' | 'bio_liver' | 'subdermal_lead';
+
+export type DailyEventId =
+  | 'water_shortage'
+  | 'gang_shootout'
+  | 'ai_firmware_update'
+  | 'doc_bio_surge'
+  | 'coolant_leak'
+  | 'quiet_shift';
+
+export type AchievementId =
+  | 'beize_master'
+  | 'emp_expert'
+  | 'pawn_reaper'
+  | 'crate_jackpot'
+  | 'cyber_augmented'
+  | 'redfinch_vip';
+
 export interface TraitDefinition {
   id: TraitId;
   name: string;
@@ -52,17 +78,15 @@ export interface FactionDefinition {
   id: FactionId;
   name: string;
   shortName: string;
+  roleDesc: string;
   sprite: string;
   fallbackIcon: string;
   accentClass: string;
   preferredCategories: ItemCategory[];
   preferredItemIds: string[];
-  /** 基礎買賣價格傾向倍率 */
   buyPriceBias: number;
   sellPriceBias: number;
-  /** 是否會觸發獄警釣魚檢查 */
   canSting: boolean;
-  /** 開場白與議價台詞 */
   greetings: string[];
   haggleSuccessLines: string[];
   haggleFailLines: string[];
@@ -77,14 +101,13 @@ export interface ItemTemplate {
   fallbackIcon: string;
   category: ItemCategory;
   baseValue: number;
-  /** 預設熱度區間 [min, max] */
   heatRange: [number, number];
-  /** 是否可能帶有過載易爆標籤 */
   canOverload: boolean;
-  /** 是否屬於反抗軍關鍵軍資（可累積斷鎖密鑰） */
   isRebelKeyGear?: boolean;
-  /** 是否為翻新後精良品 */
   isRefurbished?: boolean;
+  isMysteryCrate?: boolean;
+  isEmpGrenade?: boolean;
+  isKeycard?: boolean;
   description: string;
 }
 
@@ -96,21 +119,13 @@ export interface GameItem {
   fallbackIcon: string;
   category: ItemCategory;
   quality: ItemQuality;
-  /** 真實基礎價值（含品質修正） */
   trueValue: number;
-  /** 表面估價（未掃描前顯示給玩家的粗估） */
   apparentValue: number;
-  /** 贓物熱度 0 - 96 */
   heat: number;
-  /** 是否為 AI 獄警釣魚誘餌 */
   isSting: boolean;
-  /** 是否過載易爆 */
   isOverloaded: boolean;
-  /** 是否已經過電磁消磁洗白 */
   isDegaussed: boolean;
-  /** 是否為反抗軍關鍵軍資 */
   isRebelKeyGear: boolean;
-  /** 三段式工具鑑定狀態 */
   scannedSpectral: boolean;
   scannedSerial: boolean;
   scannedVoltage: boolean;
@@ -126,26 +141,67 @@ export interface Customer {
   sprite: string;
   fallbackIcon: string;
   intent: CustomerIntent;
-  /** 當客人前來兜售時，這是他帶來的物品 */
   offeredItem: GameItem | null;
-  /** 當客人前來收購時，目標為玩家倉庫的哪件商品（可由玩家改選） */
   requestedCategory: ItemCategory;
   requestedItemId: string | null;
-  /** 當前報價（客人要價或出價） */
   currentOffer: number;
-  /** 原始報價，用於計算議價幅度 */
   initialOffer: number;
-  /** 耐心值 0 - 100 */
   patience: number;
   maxPatience: number;
-  /** 當前對話 */
   dialogue: string;
-  /** 是否已套出情報 */
   probed: boolean;
-  /** 本輪議價次數 */
   haggleCount: number;
-  /** 貴族當面鼠糞煉水彩蛋是否已在本客人觸發 */
   nobleWaterEggTriggered: boolean;
+}
+
+/** 典當回贖與高利貸當票（3 天期、35% 利息） */
+export interface PawnTicket {
+  id: string;
+  customerName: string;
+  factionId: FactionId;
+  item: GameItem;
+  principal: number;
+  redemptionTotal: number;
+  createdDay: number;
+  dueDay: number;
+}
+
+/** 深空走私船長「紅雀」每 3 天靠港的高價拍賣大單 */
+export interface SmugglerOrder {
+  id: string;
+  templateId: string;
+  itemName: string;
+  sprite: string;
+  fallbackIcon: string;
+  multiplier: number;
+  payout: number;
+  fulfilled: boolean;
+}
+
+/** 每日艦內突發隨機事件 */
+export interface DailyEventDef {
+  id: DailyEventId;
+  title: string;
+  description: string;
+  badge: string;
+}
+
+/** 主角自我義體改造定義 */
+export interface CyberModDef {
+  id: CyberModId;
+  name: string;
+  creditCost: number;
+  requiredItemId?: string;
+  sprite: string;
+  fallbackIcon: string;
+  effectText: string;
+}
+
+export interface AchievementDef {
+  id: AchievementId;
+  title: string;
+  description: string;
+  icon: string;
 }
 
 export interface WorkshopRecipe {
@@ -154,17 +210,11 @@ export interface WorkshopRecipe {
   name: string;
   apCost: number;
   creditCost: number;
-  /** 所需倉庫商品 templateId 列表 */
   requiredItems: string[];
-  /** 是否需消耗鼠糞廢液 */
   requiredRatWaste?: number;
-  /** 產出商品 templateId */
   outputItemId: string;
-  /** 產出品質 */
   outputQuality: ItemQuality;
-  /** 產出是否熱度歸零 */
   outputZeroHeat?: boolean;
-  /** 額外贈送鼠糞數 */
   bonusRatWaste?: number;
   description: string;
 }
@@ -196,6 +246,13 @@ export interface RaidState {
   resolvedMessage: string | null;
 }
 
+export interface PawnResolutionReport {
+  ticketId: string;
+  itemName: string;
+  redeemed: boolean;
+  payout: number;
+}
+
 export interface NightSummaryData {
   completedDay: number;
   nextDay: number;
@@ -204,9 +261,12 @@ export interface NightSummaryData {
   autoWaterProduced: number;
   ratWasteProduced: number;
   cleanHandsAlertDelta: number;
+  pawnResolutions: PawnResolutionReport[];
   oxygenBillDue: number;
   oxygenBillPaid: boolean;
   nextDayIsRiot: boolean;
+  nextDaySmugglerDocked: boolean;
+  nextEventTitle: string;
   remainingCredits: number;
 }
 
@@ -233,4 +293,10 @@ export interface UnlockedWorkshops {
   distillery: boolean;
   mining_rig: boolean;
   degausser: boolean;
+}
+
+export interface InstalledCyberMods {
+  auto_eye: boolean;
+  bio_liver: boolean;
+  subdermal_lead: boolean;
 }

@@ -7,15 +7,17 @@ import {
   Siren,
   ScanSearch,
   Sparkles,
+  FileText,
+  Eye,
 } from 'lucide-react';
 import { FACTIONS, QUALITY_LABELS } from '../data/gameData';
 import { useGameStore } from '../store/useGameStore';
-import { isRiotNight } from '../utils/gameRules';
+import { calculatePawnTerms, isRiotNight } from '../utils/gameRules';
 import { GameSprite } from './GameSprite';
 
 /**
  * 左欄（桌面）／第 1 分頁（手機）：防爆鐵窗交易櫃檯
- * 包含動態廊道背景（暴動夜自動切換紅警背景）、客人立繪、耐心條、對話框、報價與四顆話術鈕。
+ * 包含動態廊道背景（暴動夜自動切換紅警背景）、客人立繪、耐心條、對話框、買斷/3天高利貸當票與四顆話術鈕。
  */
 export const WindowCounterPanel: React.FC = () => {
   const day = useGameStore((s) => s.day);
@@ -24,6 +26,7 @@ export const WindowCounterPanel: React.FC = () => {
   const factionRep = useGameStore((s) => s.factionRep);
   const currentCustomer = useGameStore((s) => s.currentCustomer);
   const warehouse = useGameStore((s) => s.warehouse);
+  const cyberMods = useGameStore((s) => s.cyberMods);
   const nobleEggBanner = useGameStore((s) => s.nobleEggBanner);
 
   const haggleCustomer = useGameStore((s) => s.haggleCustomer);
@@ -31,6 +34,7 @@ export const WindowCounterPanel: React.FC = () => {
   const shooCustomer = useGameStore((s) => s.shooCustomer);
   const reportCustomer = useGameStore((s) => s.reportCustomer);
   const confirmCustomerDeal = useGameStore((s) => s.confirmCustomerDeal);
+  const createPawnTicket = useGameStore((s) => s.createPawnTicket);
   const summonNextCustomer = useGameStore((s) => s.summonNextCustomer);
   const setMobileTab = useGameStore((s) => s.setMobileTab);
   const dismissNobleBanner = useGameStore((s) => s.dismissNobleBanner);
@@ -63,6 +67,10 @@ export const WindowCounterPanel: React.FC = () => {
 
   const canAffordBuy = !isSellingToPlayer || credits >= currentCustomer.currentOffer;
   const dealDisabled = isSellingToPlayer ? !canAffordBuy || !offeredItem : !requestedItem;
+  const pawnTerms = isSellingToPlayer
+    ? calculatePawnTerms(currentCustomer.currentOffer, day)
+    : null;
+  const canAffordPawn = pawnTerms !== null && offeredItem !== null && credits >= pawnTerms.principal;
 
   return (
     <section
@@ -91,7 +99,7 @@ export const WindowCounterPanel: React.FC = () => {
       )}
 
       {/* 鐵窗場景主視覺框 */}
-      <div className="relative flex min-h-[170px] flex-1 flex-col justify-between overflow-hidden rounded border border-slate-700/90 bg-[#070b11] sm:min-h-[210px]">
+      <div className="relative flex min-h-[165px] flex-1 flex-col justify-between overflow-hidden rounded border border-slate-700/90 bg-[#070b11] sm:min-h-[205px]">
         {/* 廊道背景（暴動夜自動切換紅警圖） */}
         <div
           aria-hidden="true"
@@ -119,6 +127,12 @@ export const WindowCounterPanel: React.FC = () => {
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-sm font-bold text-slate-100">
               <span className="truncate">{currentCustomer.name}</span>
+              {cyberMods.auto_eye && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-cyan-500/40 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
+                  <Eye className="h-3 w-3" aria-hidden="true" />
+                  義眼透視
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <span className={`font-semibold ${faction.accentClass}`}>{faction.name}</span>
@@ -280,29 +294,56 @@ export const WindowCounterPanel: React.FC = () => {
         )}
       </div>
 
-      {/* 主成交鈕 + 四顆話術鈕 */}
+      {/* 主成交鈕（買斷 / 開立 3 天高利貸當票） + 四顆話術鈕 */}
       <div className="shrink-0 flex flex-col gap-2">
-        <button
-          type="button"
-          disabled={dealDisabled}
-          onClick={() => confirmCustomerDeal()}
-          className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded px-4 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500 ${
-            isSellingToPlayer
-              ? 'bg-amber-500 text-[#090d14] hover:bg-amber-400'
-              : 'bg-emerald-500 text-[#090d14] hover:bg-emerald-400'
-          }`}
-        >
-          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-          <span>
-            {isSellingToPlayer
-              ? canAffordBuy
-                ? `成交收購（-${currentCustomer.currentOffer.toLocaleString()} CR）`
-                : '信用點不足，無法收購'
-              : requestedItem
+        {isSellingToPlayer && pawnTerms ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={dealDisabled}
+              onClick={() => confirmCustomerDeal()}
+              className="flex min-h-[48px] min-w-0 flex-col items-center justify-center rounded bg-amber-500 px-2 py-1 text-[#090d14] transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            >
+              <span className="flex items-center gap-1 text-xs font-bold whitespace-nowrap">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{canAffordBuy ? '買斷收購' : '信用點不足'}</span>
+              </span>
+              <span className="font-mono-num text-[10px] font-semibold opacity-90 whitespace-nowrap">
+                -{currentCustomer.currentOffer.toLocaleString()} CR
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="pawn-ticket-btn"
+              disabled={!canAffordPawn}
+              onClick={() => createPawnTicket()}
+              className="flex min-h-[48px] min-w-0 flex-col items-center justify-center rounded border border-violet-400/70 bg-violet-950/55 px-2 py-1 text-violet-100 transition-colors hover:bg-violet-900/70 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-800 disabled:text-slate-500"
+            >
+              <span className="flex items-center gap-1 text-xs font-bold whitespace-nowrap">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                <span>3 天當票 (35%息)</span>
+              </span>
+              <span className="font-mono-num text-[10px] text-violet-200 whitespace-nowrap">
+                放款 -{pawnTerms.principal} → 回 +{pawnTerms.redemptionTotal}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={dealDisabled}
+            onClick={() => confirmCustomerDeal()}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded bg-emerald-500 px-4 text-sm font-bold text-[#090d14] transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {requestedItem
                 ? `成交售出（+${currentCustomer.currentOffer.toLocaleString()} CR）`
                 : '請從倉庫選擇其他商品售出或換下一位'}
-          </span>
-        </button>
+            </span>
+          </button>
+        )}
 
         {/* 4 顆話術按鈕（壓價／套話／趕人／舉報） */}
         <div className="grid grid-cols-4 gap-1.5">
@@ -347,3 +388,4 @@ export const WindowCounterPanel: React.FC = () => {
     </section>
   );
 };
+

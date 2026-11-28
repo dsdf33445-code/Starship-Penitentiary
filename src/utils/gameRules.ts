@@ -1,18 +1,26 @@
 import {
+  DAILY_EVENTS,
   FACTIONS,
   FACTION_CUSTOMER_NAMES,
   HOT_ITEM_THRESHOLD,
   ITEM_MAP,
   ITEM_TEMPLATES,
   OXYGEN_BILL_SCHEDULE,
+  PAWN_INTEREST_RATE,
+  PAWN_TERM_DAYS,
   TRAITS,
 } from '../data/gameData';
 import type {
   Customer,
+  DailyEventId,
   FactionId,
   GameItem,
+  InstalledCyberMods,
   ItemQuality,
   ItemTemplate,
+  PawnResolutionReport,
+  PawnTicket,
+  SmugglerOrder,
   TraitId,
 } from '../types/game';
 
@@ -39,17 +47,12 @@ export function getNextOxygenBill(day: number): { dueDay: number; amount: number
   return { dueDay: 18, amount: OXYGEN_BILL_SCHEDULE[18] };
 }
 
-/**
- * 判斷當日是否需要繳納氧氣帳單
- */
 export function getOxygenBillForDay(day: number): number {
   return OXYGEN_BILL_SCHEDULE[day] ?? 0;
 }
 
 /**
- * 判斷指定日期是否為斷電暴動夜
- * - 預設每第 5 天觸發（Day 5, 10, 15）
- * - 具備「高階駭客腦」特質時改為每第 4 天觸發（Day 4, 8, 12, 16）
+ * 判斷指定日期是否為斷電暴動夜（預設每 5 天，高階駭客腦改為每 4 天）
  */
 export function isRiotNight(day: number, selectedTraits: readonly TraitId[]): boolean {
   if (day <= 0) return false;
@@ -58,8 +61,21 @@ export function isRiotNight(day: number, selectedTraits: readonly TraitId[]): bo
 }
 
 /**
- * 依品質計算真實基礎估值
+ * 判斷走私船長「紅雀」是否於當晚靠港（每第 3, 6, 9, 12, 15, 18 天）
  */
+export function isSmugglerDockDay(day: number): boolean {
+  return day > 0 && day % 3 === 0;
+}
+
+/**
+ * 抽取每日艦內突發隨機事件
+ */
+export function rollDailyEvent(day: number, rng: () => number = Math.random): DailyEventId {
+  if (day === 1) return 'water_shortage';
+  const pool = DAILY_EVENTS.filter((e) => e.id !== 'quiet_shift');
+  return pool[Math.floor(rng() * pool.length)].id;
+}
+
 export function calculateQualityValue(baseValue: number, quality: ItemQuality): number {
   const multiplier = quality === 'poor' ? 0.72 : quality === 'fine' ? 1.32 : 1.0;
   return Math.round(baseValue * multiplier);
@@ -67,7 +83,7 @@ export function calculateQualityValue(baseValue: number, quality: ItemQuality): 
 
 /**
  * 計算玩家將商品賣給當前客人時的成交報價
- * 包含：派系偏好、聲望加成、特質加成（通緝慣犯 +15%、義體外科手翻新 +30%）、斷電暴動夜 ×2.0
+ * 包含：派系偏好、聲望、特質加成、每日突發事件加成、斷電暴動夜 ×2.0
  */
 export function calculateSellPriceToCustomer(params: {
   item: GameItem;
@@ -75,37 +91,56 @@ export function calculateSellPriceToCustomer(params: {
   factionRep: number;
   selectedTraits: readonly TraitId[];
   isRiot: boolean;
+  dailyEventId?: DailyEventId;
 }): number {
-  const { item, factionId, factionRep, selectedTraits, isRiot } = params;
+  const {
+    item,
+    factionId,
+    factionRep,
+    selectedTraits,
+    isRiot,
+    dailyEventId = 'quiet_shift',
+  } = params;
   const faction = FACTIONS[factionId];
 
   let multiplier = faction.sellPriceBias;
 
-  // 派系偏好加成
   if (faction.preferredItemIds.includes(item.templateId)) {
     multiplier *= 1.25;
   } else if (faction.preferredCategories.includes(item.category)) {
     multiplier *= 1.08;
   }
 
-  // 派系聲望加成（每 10 點聲望 +3%，上限 +30%）
   const repBonus = Math.min(0.3, Math.max(-0.15, (factionRep / 10) * 0.03));
   multiplier *= 1 + repBonus;
 
-  // 特質：通緝慣犯（所有黑市售價 +15%）
   if (selectedTraits.includes('wanted_felon')) {
     multiplier *= 1.15;
   }
 
-  // 特質：義體外科手（翻新義體與改裝軍火售價 +30%）
   if (
     selectedTraits.includes('cyber_surgeon') &&
-    (item.templateId === 'refurbished_cyber_arm' || item.templateId === 'mod_blaster')
+    (item.templateId === 'refurbished_cyber_arm' ||
+      item.templateId === 'refurbished_cyber_eye' ||
+      item.templateId === 'mod_blaster')
   ) {
     multiplier *= 1.3;
   }
 
-  // 斷電暴動夜全品項售價 ×2.0
+  // 每日突發隨機事件售價加成
+  if (dailyEventId === 'water_shortage' && item.templateId === 'pure_water') {
+    multiplier *= 2.5;
+  } else if (
+    dailyEventId === 'gang_shootout' &&
+    (item.templateId === 'med_stim' ||
+      item.templateId === 'mod_blaster' ||
+      item.templateId === 'refurbished_cyber_arm')
+  ) {
+    multiplier *= 1.8;
+  } else if (dailyEventId === 'doc_bio_surge' && item.category === 'bio_hydro') {
+    multiplier *= 1.7;
+  }
+
   if (isRiot) {
     multiplier *= 2.0;
   }
@@ -115,7 +150,6 @@ export function calculateSellPriceToCustomer(params: {
 
 /**
  * 計算議價後的報價與耐心扣減
- * - 黑市老油條：耐心衰減減半
  */
 export function calculateHaggleStep(params: {
   customer: Customer;
@@ -131,7 +165,6 @@ export function calculateHaggleStep(params: {
   const { customer, selectedTraits, factionRep, rng = Math.random } = params;
   const isVet = selectedTraits.includes('black_market_vet');
 
-  // 基礎成功率 66%，隨已議價次數遞減，聲望略微加成
   const repBoost = Math.max(-0.1, Math.min(0.18, factionRep * 0.003));
   const successChance = Math.max(
     0.18,
@@ -147,14 +180,12 @@ export function calculateHaggleStep(params: {
   let newOffer = customer.currentOffer;
   if (success && !walkedAway) {
     if (customer.intent === 'sell_to_player') {
-      // 壓低客人開價（每次砍 13%~18%，保底為原價 55%）
       const discount = 0.13 + rng() * 0.05;
       newOffer = Math.max(
         Math.round(customer.initialOffer * 0.55),
         Math.round(customer.currentOffer * (1 - discount)),
       );
     } else {
-      // 抬高客人收購價（每次加 12%~18%，上限為原價 165%）
       const raise = 0.12 + rng() * 0.06;
       newOffer = Math.min(
         Math.round(customer.initialOffer * 1.65),
@@ -167,8 +198,178 @@ export function calculateHaggleStep(params: {
 }
 
 /**
+ * 計算開立 3 天高利貸當票的放款本金與到期應還金額（35% 利息）
+ */
+export function calculatePawnTerms(currentOffer: number, currentDay: number): {
+  principal: number;
+  redemptionTotal: number;
+  dueDay: number;
+} {
+  const principal = Math.max(40, Math.round((currentOffer * 0.75) / 5) * 5);
+  const redemptionTotal = Math.round(principal * (1 + PAWN_INTEREST_RATE));
+  return {
+    principal,
+    redemptionTotal,
+    dueDay: currentDay + PAWN_TERM_DAYS,
+  };
+}
+
+/**
+ * 結算到期高利貸當票：70% 客人連本帶利回贖，30% 逾期斷當由玩家免費沒收物品
+ */
+export function resolveDuePawnTickets(
+  tickets: readonly PawnTicket[],
+  completedDay: number,
+  rng: () => number = Math.random,
+): {
+  remainingTickets: PawnTicket[];
+  forfeitedItems: GameItem[];
+  totalPayout: number;
+  reports: PawnResolutionReport[];
+} {
+  const remainingTickets: PawnTicket[] = [];
+  const forfeitedItems: GameItem[] = [];
+  const reports: PawnResolutionReport[] = [];
+  let totalPayout = 0;
+
+  for (const t of tickets) {
+    if (completedDay < t.dueDay) {
+      remainingTickets.push(t);
+      continue;
+    }
+
+    const redeemed = rng() < 0.7;
+    if (redeemed) {
+      totalPayout += t.redemptionTotal;
+      reports.push({
+        ticketId: t.id,
+        itemName: t.item.name,
+        redeemed: true,
+        payout: t.redemptionTotal,
+      });
+    } else {
+      forfeitedItems.push(t.item);
+      reports.push({
+        ticketId: t.id,
+        itemName: t.item.name,
+        redeemed: false,
+        payout: 0,
+      });
+    }
+  }
+
+  return { remainingTickets, forfeitedItems, totalPayout, reports };
+}
+
+/**
+ * 撬開「未標記走私盲盒箱」隨機掉落結算
+ */
+export function openMysteryCrateLoot(rng: () => number = Math.random): {
+  item: GameItem;
+  isJackpot: boolean;
+} {
+  const roll = rng();
+  if (roll < 0.1) {
+    return {
+      item: createGameItem('warden_keycard', { quality: 'fine', fullyScanned: true, rng }),
+      isJackpot: true,
+    };
+  }
+  if (roll < 0.28) {
+    return {
+      item: createGameItem('alien_spore', { quality: 'fine', fullyScanned: true, rng }),
+      isJackpot: true,
+    };
+  }
+  if (roll < 0.5) {
+    return {
+      item: createGameItem('cyber_eye', { quality: 'standard', fullyScanned: true, rng }),
+      isJackpot: true,
+    };
+  }
+  if (roll < 0.7) {
+    return {
+      item: createGameItem('gold_watch', { quality: 'fine', fullyScanned: true, rng }),
+      isJackpot: false,
+    };
+  }
+  if (roll < 0.85) {
+    return {
+      item: createGameItem('encrypted_chip', { quality: 'standard', fullyScanned: true, rng }),
+      isJackpot: false,
+    };
+  }
+  return {
+    item: createGameItem('cyber_arm', {
+      quality: 'poor',
+      isOverloaded: true,
+      fullyScanned: true,
+      rng,
+    }),
+    isJackpot: false,
+  };
+}
+
+/**
+ * 生成走私船長「紅雀」每 3 天靠港的 3 筆 2.2x–3.0x 限時高價拍賣大單
+ */
+export function generateSmugglerOrders(
+  day: number,
+  rng: () => number = Math.random,
+): SmugglerOrder[] {
+  const poolIds = [
+    'pure_water',
+    'refurbished_cyber_arm',
+    'refurbished_cyber_eye',
+    'contraband_booze',
+    'med_stim',
+    'lab_neuro_reagent',
+    'mod_blaster',
+    'fake_parole',
+    'golden_mutant_rat',
+    'star_elixir',
+  ];
+
+  // 依天數挑選合適難度的 3 筆大單
+  const available =
+    day <= 3
+      ? poolIds.slice(0, 5)
+      : day <= 9
+        ? poolIds.slice(1, 8)
+        : poolIds.slice(3);
+
+  const picked = new Set<string>();
+  const orders: SmugglerOrder[] = [];
+  let safety = 0;
+
+  while (orders.length < 3 && safety < 30) {
+    safety++;
+    const templateId = available[Math.floor(rng() * available.length)];
+    if (picked.has(templateId)) continue;
+    picked.add(templateId);
+
+    const tpl = ITEM_MAP[templateId];
+    if (!tpl) continue;
+    const multiplier = Number((2.2 + rng() * 0.8).toFixed(1));
+    const payout = Math.round((tpl.baseValue * multiplier) / 10) * 10;
+
+    orders.push({
+      id: `ord_${day}_${templateId}`,
+      templateId: tpl.id,
+      itemName: tpl.name,
+      sprite: tpl.sprite,
+      fallbackIcon: tpl.fallbackIcon,
+      multiplier,
+      payout,
+      fulfilled: false,
+    });
+  }
+
+  return orders;
+}
+
+/**
  * 評估 15 秒 AI 典獄長查房結算結果
- * 僅檢查「倉庫」內未藏入暗格的熱度 >= 40% 物品，並計算罰款與沒收清單
  */
 export function evaluateRaidOutcome(warehouse: readonly GameItem[]): {
   confiscatedIds: string[];
@@ -210,6 +411,7 @@ export function createGameItem(
     isOverloaded?: boolean;
     isDegaussed?: boolean;
     fullyScanned?: boolean;
+    autoEyeActive?: boolean;
     rng?: () => number;
   },
 ): GameItem {
@@ -226,7 +428,6 @@ export function createGameItem(
     })();
 
   const trueValue = calculateQualityValue(template.baseValue, quality);
-  // 未掃描前的表面估價會有 ±22% 誤差
   const noise = 0.78 + rng() * 0.44;
   const apparentValue = Math.max(40, Math.round((trueValue * noise) / 5) * 5);
 
@@ -257,13 +458,14 @@ export function createGameItem(
     isDegaussed: options?.isDegaussed ?? false,
     isRebelKeyGear: Boolean(template.isRebelKeyGear),
     scannedSpectral: scanned,
-    scannedSerial: scanned,
+    // 主角植入軍規高階義眼後，進場商品自動免費完成序號／釣魚掃描！
+    scannedSerial: scanned || Boolean(options?.autoEyeActive),
     scannedVoltage: scanned,
   };
 }
 
 /**
- * 生成下一位來到 W-404 防爆鐵窗的客人
+ * 生成下一位來到 W-404 防爆鐵窗的客人（涵蓋全部 8 大角色）
  */
 export function generateCustomer(params: {
   day: number;
@@ -272,14 +474,29 @@ export function generateCustomer(params: {
   warehouse: readonly GameItem[];
   factionRep: Readonly<Record<FactionId, number>>;
   selectedTraits: readonly TraitId[];
+  dailyEventId?: DailyEventId;
+  cyberMods?: InstalledCyberMods;
   rng?: () => number;
 }): Customer {
-  const { day, isRiot, alert, warehouse, factionRep, selectedTraits, rng = Math.random } =
-    params;
+  const {
+    day,
+    isRiot,
+    alert,
+    warehouse,
+    factionRep,
+    selectedTraits,
+    dailyEventId = 'quiet_shift',
+    cyberMods,
+    rng = Math.random,
+  } = params;
 
+  const smugglerDocked = isSmugglerDockDay(day);
   const factionPool: FactionId[] = isRiot
-    ? ['iron', 'noble', 'rebel', 'iron', 'rebel']
-    : ['iron', 'noble', 'rebel', 'warden'];
+    ? ['iron', 'noble', 'rebel', 'doc', 'scavenger', 'wang']
+    : smugglerDocked
+      ? ['iron', 'noble', 'rebel', 'warden', 'doc', 'scavenger', 'smuggler', 'wang']
+      : ['iron', 'noble', 'rebel', 'warden', 'doc', 'scavenger', 'wang'];
+
   const factionId = factionPool[Math.floor(rng() * factionPool.length)];
   const faction = FACTIONS[factionId];
 
@@ -287,11 +504,11 @@ export function generateCustomer(params: {
   const name = names[Math.floor(rng() * names.length)];
   const greeting = faction.greetings[Math.floor(rng() * faction.greetings.length)];
 
-  // 若倉庫有貨，有 52% 機率客人是前來收購；若無貨則一定是來兜售
-  const wantToBuyFromPlayer = warehouse.length > 0 && rng() < 0.54;
+  // 拾荒瘋子「老鼠傑克」與批發商「王哥」偏向帶低價好貨／盲盒來兜售
+  const buyBias = factionId === 'scavenger' || factionId === 'wang' ? 0.18 : 0.56;
+  const wantToBuyFromPlayer = warehouse.length > 0 && rng() < buyBias;
 
   if (wantToBuyFromPlayer) {
-    // 優先挑選該派系喜歡的倉庫商品
     const preferredMatches = warehouse.filter(
       (it) =>
         faction.preferredItemIds.includes(it.templateId) ||
@@ -308,6 +525,7 @@ export function generateCustomer(params: {
       factionRep: factionRep[factionId] ?? 0,
       selectedTraits,
       isRiot,
+      dailyEventId,
     });
 
     return {
@@ -332,22 +550,34 @@ export function generateCustomer(params: {
     };
   }
 
-  // 客人兜售原料或贓物
-  const sellPoolIds = [
-    'cyber_arm',
-    'military_battery',
-    'encrypted_chip',
-    'bio_mushrooms',
-    'mutant_rat',
-    'nutrient_pod',
-    'gold_watch',
-    'contraband_booze',
-    'med_stim',
-    'pure_water',
-  ];
-  const templateId = sellPoolIds[Math.floor(rng() * sellPoolIds.length)];
+  // 依角色特色決定兜售品項
+  let templateId: string;
+  if (factionId === 'scavenger') {
+    const scavPool = ['mystery_crate', 'mystery_crate', 'mutant_rat', 'bio_mushrooms', 'cyber_arm'];
+    templateId = scavPool[Math.floor(rng() * scavPool.length)];
+  } else if (factionId === 'doc') {
+    const docPool = ['alien_spore', 'bio_mushrooms', 'cyber_eye', 'mutant_rat', 'med_stim'];
+    templateId = docPool[Math.floor(rng() * docPool.length)];
+  } else if (factionId === 'smuggler') {
+    const smgPool = ['cyber_eye', 'alien_spore', 'gold_watch', 'mystery_crate', 'encrypted_chip'];
+    templateId = smgPool[Math.floor(rng() * smgPool.length)];
+  } else {
+    const sellPoolIds = [
+      'cyber_arm',
+      'cyber_eye',
+      'military_battery',
+      'encrypted_chip',
+      'bio_mushrooms',
+      'mutant_rat',
+      'nutrient_pod',
+      'gold_watch',
+      'contraband_booze',
+      'med_stim',
+      'alien_spore',
+    ];
+    templateId = sellPoolIds[Math.floor(rng() * sellPoolIds.length)];
+  }
 
-  // 獄警在非暴動夜有釣魚機率（隨警戒值上升）
   const stingChance =
     faction.canSting && !isRiot ? Math.min(0.42, 0.16 + alert * 0.003 + day * 0.01) : 0;
   const isSting = rng() < stingChance;
@@ -355,14 +585,20 @@ export function generateCustomer(params: {
   const offeredItem = createGameItem(templateId, {
     isSting,
     heat: isSting ? Math.round(72 + rng() * 24) : undefined,
+    autoEyeActive: Boolean(cyberMods?.auto_eye),
     rng,
   });
 
-  // 客人兜售開價（釣魚貨會故意開超低價引誘玩家上鉤）
-  const baseAsk = isSting
-    ? Math.round(offeredItem.trueValue * (0.45 + rng() * 0.15))
-    : Math.round(offeredItem.trueValue * faction.buyPriceBias * (0.72 + rng() * 0.28));
-  const askPrice = Math.max(45, Math.round(baseAsk / 5) * 5);
+  // 拾荒瘋子的走私盲盒固定 220–350 CR 超低價
+  let askPrice: number;
+  if (factionId === 'scavenger' && templateId === 'mystery_crate') {
+    askPrice = Math.round((220 + rng() * 130) / 5) * 5;
+  } else {
+    const baseAsk = isSting
+      ? Math.round(offeredItem.trueValue * (0.45 + rng() * 0.15))
+      : Math.round(offeredItem.trueValue * faction.buyPriceBias * (0.72 + rng() * 0.28));
+    askPrice = Math.max(45, Math.round(baseAsk / 5) * 5);
+  }
 
   return {
     id: `cust_${Date.now().toString(36)}_${Math.floor(rng() * 1e5)}`,
@@ -386,9 +622,6 @@ export function generateCustomer(params: {
   };
 }
 
-/**
- * 將數值限制在 [min, max] 之間
- */
 export function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

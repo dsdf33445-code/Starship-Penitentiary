@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import {
+  ACHIEVEMENTS,
   BASE_MAX_AP,
   BASE_STARTING_CREDITS,
   BASE_STASH_CAPACITY,
+  CYBER_MODS,
+  DAILY_EVENT_MAP,
   ENDINGS_META,
   ESCAPE_POD_COST,
   FACTIONS,
@@ -15,23 +18,30 @@ import {
   RAID_ALERT_THRESHOLD,
   RAID_DURATION_SECONDS,
   REBEL_KEYS_TARGET,
+  SUBDERMAL_RAID_DURATION_SECONDS,
   WHOLESALE_CATALOG,
   WORKSHOP_RECIPES,
   WORKSHOP_TRACKS,
 } from '../data/gameData';
 import type {
+  AchievementId,
   AppraisalToolId,
   Customer,
+  CyberModId,
+  DailyEventId,
   EndingId,
   EndingSummary,
   FactionId,
   GameItem,
+  InstalledCyberMods,
   LogEntry,
   MobileTabId,
   NightSummaryData,
+  PawnTicket,
   RaidState,
   RightPanelTabId,
   ScreenPhase,
+  SmugglerOrder,
   TraitId,
   UnlockedWorkshops,
   WarehouseFilter,
@@ -39,18 +49,37 @@ import type {
 } from '../types/game';
 import {
   calculateHaggleStep,
+  calculatePawnTerms,
   calculateSellPriceToCustomer,
   calculateTraitPoints,
   clampNumber,
   createGameItem,
   evaluateRaidOutcome,
   generateCustomer,
+  generateSmugglerOrders,
   getOxygenBillForDay,
   isRiotNight,
+  isSmugglerDockDay,
+  openMysteryCrateLoot,
+  resolveDuePawnTickets,
+  rollDailyEvent,
 } from '../utils/gameRules';
 import { soundEngine } from '../utils/soundEngine';
 
-const SAVE_STORAGE_KEY = 'starship_penitentiary_save_v1';
+const SAVE_STORAGE_KEY = 'starship_penitentiary_save_v3';
+
+function createInitialFactionRep(base = 0): Record<FactionId, number> {
+  return {
+    warden: base,
+    iron: base,
+    noble: base,
+    rebel: base,
+    wang: base,
+    doc: base,
+    smuggler: base,
+    scavenger: base,
+  };
+}
 
 interface PersistedSnapshot {
   phase: ScreenPhase;
@@ -67,6 +96,14 @@ interface PersistedSnapshot {
   ratWaste: number;
   miningRigCount: number;
   workshops: UnlockedWorkshops;
+  cyberMods: InstalledCyberMods;
+  pawnTickets: PawnTicket[];
+  resolvedPawnCount: number;
+  smugglerOrders: SmugglerOrder[];
+  dailyEventId: DailyEventId;
+  discoveredItems: string[];
+  metFactions: FactionId[];
+  unlockedAchievements: AchievementId[];
   currentCustomer: Customer | null;
   customersServedToday: number;
   totalDeals: number;
@@ -90,6 +127,14 @@ export interface GameStoreState {
   ratWaste: number;
   miningRigCount: number;
   workshops: UnlockedWorkshops;
+  cyberMods: InstalledCyberMods;
+  pawnTickets: PawnTicket[];
+  resolvedPawnCount: number;
+  smugglerOrders: SmugglerOrder[];
+  dailyEventId: DailyEventId;
+  discoveredItems: string[];
+  metFactions: FactionId[];
+  unlockedAchievements: AchievementId[];
   currentCustomer: Customer | null;
   selectedWarehouseItemId: string | null;
   customersServedToday: number;
@@ -100,12 +145,15 @@ export interface GameStoreState {
   raid: RaidState;
   nightSummary: NightSummaryData | null;
   ending: EndingSummary | null;
-  /** UI 互動狀態 */
+  /** UI 互動與彈窗狀態 */
   mobileTab: MobileTabId;
   rightTab: RightPanelTabId;
   warehouseFilter: WarehouseFilter;
   activeScanTool: AppraisalToolId | null;
   nobleEggBanner: string | null;
+  codexModalOpen: boolean;
+  endingsModalOpen: boolean;
+  smugglerModalOpen: boolean;
   muted: boolean;
   hasSavedGame: boolean;
 
@@ -114,29 +162,32 @@ export interface GameStoreState {
   startNewGame: (overrideTraits?: TraitId[]) => void;
   loadSavedGame: () => boolean;
   resetToTitle: () => void;
-  clearSavedGame: () => void;
 
-  /** UI 切換 */
+  /** UI 與彈窗控制 */
   setMobileTab: (tab: MobileTabId) => void;
   setRightTab: (tab: RightPanelTabId) => void;
   setWarehouseFilter: (filter: WarehouseFilter) => void;
   selectWarehouseItem: (uid: string | null) => void;
+  setCodexModalOpen: (open: boolean) => void;
+  setEndingsModalOpen: (open: boolean) => void;
+  setSmugglerModalOpen: (open: boolean) => void;
   toggleMute: () => void;
   dismissNobleBanner: () => void;
 
   /** 三段式鑑定工具 */
   useAppraisalTool: (tool: AppraisalToolId) => void;
 
-  /** 鐵窗議價與交易 */
+  /** 鐵窗議價、買斷、高利貸當票與出售 */
   haggleCustomer: () => void;
   probeCustomer: () => void;
   shooCustomer: () => void;
   reportCustomer: () => void;
   confirmCustomerDeal: () => void;
+  createPawnTicket: () => void;
   sellWarehouseItemToCustomer: (uid: string) => void;
   summonNextCustomer: () => void;
 
-  /** 六大黑工坊 */
+  /** 六大黑工坊與盲盒開箱 */
   craftHydraCoolant: () => void;
   craftHydraRatPoop: () => void;
   upgradeHydraAutoPipe: () => void;
@@ -144,6 +195,11 @@ export interface GameStoreState {
   craftWorkshopRecipe: (recipeId: string) => void;
   expandMiningRig: () => void;
   degaussItem: (uid: string) => void;
+  openMysteryCrate: (uid: string) => void;
+
+  /** 黑醫陳博士自我義體改造與紅雀拍賣大單 */
+  installCyberMod: (modId: CyberModId) => void;
+  fulfillSmugglerOrder: (orderId: string) => void;
 
   /** 倉庫、暗格與王哥批發 */
   moveToStash: (uid: string) => void;
@@ -152,10 +208,11 @@ export interface GameStoreState {
   discardWarehouseItem: (uid: string) => void;
   buyWholesale: (entryId: string) => void;
 
-  /** 15 秒 AI 典獄長查房 */
+  /** 15/22 秒 AI 典獄長查房（含 EMP 手雷癱瘓） */
   triggerRaidNow: () => void;
   tickRaidSecond: () => void;
   payRaidBribe: () => void;
+  throwEmpGrenadeInRaid: () => void;
 
   /** 日結與四重終局 */
   endCurrentDay: () => void;
@@ -191,6 +248,14 @@ function saveSnapshot(state: GameStoreState): void {
       ratWaste: state.ratWaste,
       miningRigCount: state.miningRigCount,
       workshops: state.workshops,
+      cyberMods: state.cyberMods,
+      pawnTickets: state.pawnTickets,
+      resolvedPawnCount: state.resolvedPawnCount,
+      smugglerOrders: state.smugglerOrders,
+      dailyEventId: state.dailyEventId,
+      discoveredItems: state.discoveredItems,
+      metFactions: state.metFactions,
+      unlockedAchievements: state.unlockedAchievements,
       currentCustomer: state.currentCustomer,
       customersServedToday: state.customersServedToday,
       totalDeals: state.totalDeals,
@@ -200,7 +265,7 @@ function saveSnapshot(state: GameStoreState): void {
     };
     window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // 忽略隱私模式或儲存空間滿時的例外
+    // 忽略隱私模式或儲存空間滿例外
   }
 }
 
@@ -246,6 +311,12 @@ const DEFAULT_WORKSHOPS: UnlockedWorkshops = {
   degausser: false,
 };
 
+const DEFAULT_CYBER_MODS: InstalledCyberMods = {
+  auto_eye: false,
+  bio_liver: false,
+  subdermal_lead: false,
+};
+
 const DEFAULT_RAID: RaidState = {
   active: false,
   secondsLeft: RAID_DURATION_SECONDS,
@@ -258,6 +329,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     set((s) => ({
       logs: [createLog(s.day, tone, text), ...s.logs].slice(0, 50),
     }));
+  };
+
+  const recordDiscovery = (templateIds: string[], factionIds: FactionId[] = []) => {
+    set((s) => {
+      const nextItems = Array.from(new Set([...s.discoveredItems, ...templateIds]));
+      const nextFactions = Array.from(new Set([...s.metFactions, ...factionIds]));
+      return { discoveredItems: nextItems, metFactions: nextFactions };
+    });
+  };
+
+  const unlockAchievement = (id: AchievementId) => {
+    const s = get();
+    if (s.unlockedAchievements.includes(id)) return;
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    set({ unlockedAchievements: [...s.unlockedAchievements, id] });
+    if (def) {
+      pushLog('easter', `🏆 解鎖隱藏成就：${def.title} — ${def.description}`);
+    }
   };
 
   const maybeTriggerRaid = () => {
@@ -290,13 +379,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     maxAp: BASE_MAX_AP,
     alert: 12,
     selectedTraits: [],
-    factionRep: { warden: 0, iron: 0, noble: 0, rebel: 0 },
+    factionRep: createInitialFactionRep(0),
     warehouse: [],
     stash: [],
     stashCapacity: BASE_STASH_CAPACITY,
     ratWaste: 1,
     miningRigCount: 0,
     workshops: { ...DEFAULT_WORKSHOPS },
+    cyberMods: { ...DEFAULT_CYBER_MODS },
+    pawnTickets: [],
+    resolvedPawnCount: 0,
+    smugglerOrders: [],
+    dailyEventId: 'water_shortage',
+    discoveredItems: [],
+    metFactions: [],
+    unlockedAchievements: [],
     currentCustomer: null,
     selectedWarehouseItemId: null,
     customersServedToday: 0,
@@ -312,6 +409,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     warehouseFilter: 'all',
     activeScanTool: null,
     nobleEggBanner: null,
+    codexModalOpen: false,
+    endingsModalOpen: false,
+    smugglerModalOpen: false,
     muted: false,
     hasSavedGame: checkSaveExists(),
 
@@ -341,13 +441,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const startingCredits = hasPenniless ? 0 : BASE_STARTING_CREDITS;
       const startingAlert = hasWanted ? 32 : 12;
-      const baseRep = hasVet ? 20 : 0;
-      const factionRep: Record<FactionId, number> = {
-        warden: baseRep,
-        iron: baseRep,
-        noble: baseRep,
-        rebel: baseRep,
-      };
+      const factionRep = createInitialFactionRep(hasVet ? 20 : 0);
 
       const initialWarehouse: GameItem[] = [
         createGameItem('cyber_arm', { quality: 'standard', heat: 22, fullyScanned: true }),
@@ -368,6 +462,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         degausser: false,
       };
 
+      const dailyEventId = rollDailyEvent(1);
       const firstCustomer = generateCustomer({
         day: 1,
         isRiot: false,
@@ -375,7 +470,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         warehouse: initialWarehouse,
         factionRep,
         selectedTraits: traits,
+        dailyEventId,
+        cyberMods: DEFAULT_CYBER_MODS,
       });
+
+      const initialDiscovered = [
+        ...initialWarehouse.map((i) => i.templateId),
+        ...(firstCustomer.offeredItem ? [firstCustomer.offeredItem.templateId] : []),
+      ];
 
       soundEngine.playIronShutter();
 
@@ -394,6 +496,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         ratWaste: 1,
         miningRigCount: hasHacker ? 1 : 0,
         workshops,
+        cyberMods: { ...DEFAULT_CYBER_MODS },
+        pawnTickets: [],
+        resolvedPawnCount: 0,
+        smugglerOrders: [],
+        dailyEventId,
+        discoveredItems: Array.from(new Set(initialDiscovered)),
+        metFactions: [firstCustomer.factionId, 'wang', 'doc'],
+        unlockedAchievements: [],
         currentCustomer: firstCustomer,
         selectedWarehouseItemId: initialWarehouse[0]?.uid ?? null,
         customersServedToday: 1,
@@ -404,7 +514,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           createLog(
             1,
             'info',
-            'W-404 夜間維修間拉開防爆鐵窗。距離第一次氧氣計費鎖扣款（500 CR）還有 2 天。',
+            `W-404 拉開防爆鐵窗！今晚事件：【${DAILY_EVENT_MAP[dailyEventId].title}】— ${DAILY_EVENT_MAP[dailyEventId].description}`,
           ),
         ],
         raid: { ...DEFAULT_RAID },
@@ -414,6 +524,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         rightTab: 'workshop',
         warehouseFilter: 'all',
         nobleEggBanner: null,
+        codexModalOpen: false,
+        endingsModalOpen: false,
+        smugglerModalOpen: false,
         hasSavedGame: true,
       });
 
@@ -437,13 +550,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           maxAp: data.maxAp,
           alert: data.alert,
           selectedTraits: data.selectedTraits ?? [],
-          factionRep: data.factionRep ?? { warden: 0, iron: 0, noble: 0, rebel: 0 },
+          factionRep: { ...createInitialFactionRep(0), ...(data.factionRep ?? {}) },
           warehouse: data.warehouse ?? [],
           stash: data.stash ?? [],
           stashCapacity: data.stashCapacity ?? BASE_STASH_CAPACITY,
           ratWaste: data.ratWaste ?? 0,
           miningRigCount: data.miningRigCount ?? 0,
-          workshops: data.workshops ?? { ...DEFAULT_WORKSHOPS },
+          workshops: { ...DEFAULT_WORKSHOPS, ...(data.workshops ?? {}) },
+          cyberMods: { ...DEFAULT_CYBER_MODS, ...(data.cyberMods ?? {}) },
+          pawnTickets: data.pawnTickets ?? [],
+          resolvedPawnCount: data.resolvedPawnCount ?? 0,
+          smugglerOrders: data.smugglerOrders ?? [],
+          dailyEventId: data.dailyEventId ?? 'quiet_shift',
+          discoveredItems: data.discoveredItems ?? [],
+          metFactions: data.metFactions ?? ['wang', 'doc'],
+          unlockedAchievements: data.unlockedAchievements ?? [],
           currentCustomer: data.currentCustomer ?? null,
           customersServedToday: data.customersServedToday ?? 1,
           totalDeals: data.totalDeals ?? 0,
@@ -454,6 +575,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           nightSummary: null,
           ending: null,
           mobileTab: 'counter',
+          codexModalOpen: false,
+          endingsModalOpen: false,
+          smugglerModalOpen: false,
           hasSavedGame: true,
         });
         return true;
@@ -469,17 +593,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         raid: { ...DEFAULT_RAID },
         nightSummary: null,
         ending: null,
+        codexModalOpen: false,
+        endingsModalOpen: false,
+        smugglerModalOpen: false,
         hasSavedGame: checkSaveExists(),
       });
-    },
-
-    clearSavedGame: () => {
-      try {
-        window.localStorage.removeItem(SAVE_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-      set({ hasSavedGame: false });
     },
 
     setMobileTab: (tab) => {
@@ -502,6 +620,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({ selectedWarehouseItemId: uid });
     },
 
+    setCodexModalOpen: (open) => {
+      soundEngine.playClick();
+      set({ codexModalOpen: open });
+    },
+
+    setEndingsModalOpen: (open) => {
+      soundEngine.playClick();
+      set({ endingsModalOpen: open });
+    },
+
+    setSmugglerModalOpen: (open) => {
+      soundEngine.playClick();
+      set({ smugglerModalOpen: open });
+    },
+
     toggleMute: () => {
       set((s) => {
         const next = !s.muted;
@@ -517,11 +650,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (s.phase !== 'playing') return;
       if (s.ap < 1) {
         soundEngine.playWarningBuzz();
-        pushLog('warn', '行動點（AP）不足！可結束夜班恢復體力，或向王哥購買咖啡因靜脈泵。');
+        pushLog('warn', '行動點（AP）不足！可結束夜班恢復體力，或升級咖啡因泵／生化肝臟。');
         return;
       }
 
-      // 優先鑑定鐵窗客人帶來的商品；若客人是來收購，則鑑定倉庫中選中的商品
       const cust = s.currentCustomer;
       const targetFromCustomer = cust?.intent === 'sell_to_player' ? cust.offeredItem : null;
       const targetFromWarehouse = !targetFromCustomer
@@ -611,8 +743,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       if (result.walkedAway) {
         soundEngine.playWarningBuzz();
-        const line = faction.shooLines[0];
-        pushLog('warn', `${cust.name}失去耐心扭頭離開：${line}`);
+        pushLog('warn', `${cust.name}失去耐心扭頭離開：${faction.shooLines[0]}`);
         set((st) => ({
           factionRep: {
             ...st.factionRep,
@@ -641,7 +772,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         });
         pushLog(
           'profit',
-          `話術壓價成功！${cust.name}將報價調整為 ${result.newOffer.toLocaleString()} CR。`,
+          `話術成功！${cust.name}將報價調整為 ${result.newOffer.toLocaleString()} CR。`,
         );
       } else {
         soundEngine.playWarningBuzz();
@@ -672,8 +803,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       soundEngine.playClick();
       const isVet = s.selectedTraits.includes('black_market_vet');
-      const patienceLoss = isVet ? 6 : 12;
-      const nextPatience = Math.max(5, cust.patience - patienceLoss);
+      const nextPatience = Math.max(5, cust.patience - (isVet ? 6 : 12));
 
       let clue = '';
       if (cust.intent === 'sell_to_player' && cust.offeredItem) {
@@ -697,16 +827,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         clue = `「我們${faction.shortName}最缺 ${faction.preferredItemIds
           .slice(0, 2)
           .map((id) => ITEM_MAP[id]?.name ?? id)
-          .join('、')}，你有貨的話我們絕不虧待。」`;
+          .join('、')}，你有貨的話絕不虧待。」`;
       }
 
       set({
-        currentCustomer: {
-          ...cust,
-          probed: true,
-          patience: nextPatience,
-          dialogue: clue,
-        },
+        currentCustomer: { ...cust, probed: true, patience: nextPatience, dialogue: clue },
       });
       pushLog('info', `[套話情報] ${cust.name}：${clue}`);
       saveSnapshot(get());
@@ -739,9 +864,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         !isRiotNight(s.day, s.selectedTraits);
 
       if (isValidReport) {
+        const reward = s.dailyEventId === 'ai_firmware_update' ? 300 : 150;
         soundEngine.playCoinDeal();
         set((st) => ({
-          credits: st.credits + 150,
+          credits: st.credits + reward,
           alert: clampNumber(st.alert - 14, 0, 100),
           factionRep: {
             ...st.factionRep,
@@ -752,7 +878,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         }));
         pushLog(
           'profit',
-          `[舉報成功] 協助 AI 典獄長查獲違禁贓物！獲得獎金 +150 CR，警戒 -14%。`,
+          `[舉報成功] 協助 AI 典獄長查獲違禁贓物！獲得獎金 +${reward} CR，警戒 -14%。`,
         );
       } else {
         soundEngine.playWarningBuzz();
@@ -787,7 +913,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           return;
         }
 
-        // 特質「潔癖雙手」：不可購買熱度 > 50% 贓物
         if (s.selectedTraits.includes('clean_hands') && item.heat > 50) {
           soundEngine.playWarningBuzz();
           pushLog(
@@ -797,7 +922,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           return;
         }
 
-        // 誤收獄警釣魚商品 -> 警戒 +35%
         if (item.isSting) {
           soundEngine.playWarningBuzz();
           const newAlert = clampNumber(s.alert + 35, 0, 100);
@@ -817,13 +941,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           return;
         }
 
-        // 正常收購進入倉庫
         const heatAlertGain =
           isRiotNight(s.day, s.selectedTraits) || item.heat < 45
             ? 0
             : Math.round((item.heat - 40) * 0.16);
 
         soundEngine.playCoinDeal();
+        recordDiscovery([item.templateId], [cust.factionId]);
         set((st) => ({
           credits: st.credits - cust.currentOffer,
           alert: clampNumber(st.alert + heatAlertGain, 0, 100),
@@ -839,8 +963,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
         pushLog(
           'info',
-          `以 ${cust.currentOffer.toLocaleString()} CR 收購「${item.name}」入庫${
-            heatAlertGain > 0 ? `（高熱度引發警戒 +${heatAlertGain}%）` : ''
+          `買斷收購「${item.name}」（-${cust.currentOffer.toLocaleString()} CR）${
+            heatAlertGain > 0 ? `，高熱度警戒 +${heatAlertGain}%` : ''
           }。`,
         );
 
@@ -850,10 +974,78 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
 
-      // 客人前來收購玩家倉庫商品
       if (cust.requestedItemId) {
         get().sellWarehouseItemToCustomer(cust.requestedItemId);
       }
+    },
+
+    /**
+     * 開立 3 天 35% 利息高利貸當票
+     */
+    createPawnTicket: () => {
+      const s = get();
+      const cust = s.currentCustomer;
+      if (!cust || s.phase !== 'playing' || cust.intent !== 'sell_to_player') return;
+      const item = cust.offeredItem;
+      if (!item) return;
+
+      const terms = calculatePawnTerms(cust.currentOffer, s.day);
+      if (s.credits < terms.principal) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', `放款本金不足！開立當票需要 ${terms.principal.toLocaleString()} CR。`);
+        return;
+      }
+
+      if (s.selectedTraits.includes('clean_hands') && item.heat > 50) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', `[潔癖雙手] 拒絕為熱度 >50% 的贓物「${item.name}」開立當票！`);
+        return;
+      }
+
+      if (item.isSting) {
+        soundEngine.playWarningBuzz();
+        set((st) => ({
+          credits: st.credits - terms.principal,
+          alert: clampNumber(st.alert + 35, 0, 100),
+          currentCustomer: null,
+        }));
+        pushLog('danger', `⚠ 釣魚陷阱！AI 獄警當場沒收放款 ${terms.principal} CR，警戒 +35%！`);
+        get().summonNextCustomer();
+        maybeTriggerRaid();
+        saveSnapshot(get());
+        return;
+      }
+
+      const ticket: PawnTicket = {
+        id: `pt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        customerName: cust.name,
+        factionId: cust.factionId,
+        item,
+        principal: terms.principal,
+        redemptionTotal: terms.redemptionTotal,
+        createdDay: s.day,
+        dueDay: terms.dueDay,
+      };
+
+      soundEngine.playCoinDeal();
+      recordDiscovery([item.templateId], [cust.factionId]);
+      set((st) => ({
+        credits: st.credits - terms.principal,
+        pawnTickets: [ticket, ...st.pawnTickets],
+        totalDeals: st.totalDeals + 1,
+        factionRep: {
+          ...st.factionRep,
+          [cust.factionId]: clampNumber(st.factionRep[cust.factionId] + 4, -50, 100),
+        },
+        currentCustomer: null,
+      }));
+
+      pushLog(
+        'profit',
+        `[開立當票] 放款 ${terms.principal.toLocaleString()} CR 收押「${item.name}」，D${terms.dueDay} 到期應還 ${terms.redemptionTotal.toLocaleString()} CR（70% 回贖 / 30% 斷當沒收）。`,
+      );
+      get().summonNextCustomer();
+      saveSnapshot(get());
     },
 
     sellWarehouseItemToCustomer: (uid) => {
@@ -865,7 +1057,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!item) return;
 
       const isRiot = isRiotNight(s.day, s.selectedTraits);
-      // 若為客人主動指名收購的商品，沿用議價後的 currentOffer；否則即時計算該客人對這件商品的出價
       const salePrice =
         cust.intent === 'buy_from_player' && cust.requestedItemId === uid
           ? cust.currentOffer
@@ -875,10 +1066,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
               factionRep: s.factionRep[cust.factionId] ?? 0,
               selectedTraits: s.selectedTraits,
               isRiot,
+              dailyEventId: s.dailyEventId,
             });
 
       const alertGain = isRiot ? 0 : item.heat >= 50 ? Math.round(item.heat * 0.12) : 2;
-      const gainedRebelKey = cust.factionId === 'rebel' && item.isRebelKeyGear ? 1 : 0;
+      const gainedRebelKey =
+        cust.factionId === 'rebel' && (item.isRebelKeyGear || item.templateId === 'warden_keycard')
+          ? 1
+          : 0;
       const nextRebelKeys = s.rebelKeys + gainedRebelKey;
 
       soundEngine.playCoinDeal();
@@ -902,10 +1097,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         'profit',
         `將「${item.name}」售予 ${cust.name}，進帳 +${salePrice.toLocaleString()} CR${
           isRiot ? '（暴動夜 ×2.0！）' : ''
-        }${gainedRebelKey > 0 ? ` 🔑 獲得斷鎖密鑰（${nextRebelKeys}/${REBEL_KEYS_TARGET}）！` : ''}`,
+        }${
+          gainedRebelKey > 0
+            ? ` 🔑 獲贈 AI 主控台破解密鑰卡（${nextRebelKeys}/${REBEL_KEYS_TARGET}）！`
+            : ''
+        }`,
       );
 
-      // 檢查結局 C《斷鎖起義》
       if (nextRebelKeys >= REBEL_KEYS_TARGET) {
         set({
           phase: 'gameover',
@@ -929,7 +1127,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         warehouse: s.warehouse,
         factionRep: s.factionRep,
         selectedTraits: s.selectedTraits,
+        dailyEventId: s.dailyEventId,
+        cyberMods: s.cyberMods,
       });
+      recordDiscovery(next.offeredItem ? [next.offeredItem.templateId] : [], [next.factionId]);
       set({
         currentCustomer: next,
         customersServedToday: s.customersServedToday + 1,
@@ -939,7 +1140,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     craftHydraCoolant: () => {
       const s = get();
       if (s.phase !== 'playing') return;
-      if (s.ap < 1) {
+      const apCost = s.dailyEventId === 'coolant_leak' ? 0 : 1;
+      if (s.ap < apCost) {
         soundEngine.playWarningBuzz();
         pushLog('warn', 'AP 不足，無法啟動冷卻液提純循環。');
         return;
@@ -951,11 +1153,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         heat: 0,
         fullyScanned: true,
       });
+      recordDiscovery(['pure_water']);
       set({
-        ap: s.ap - 1,
+        ap: s.ap - apCost,
         warehouse: [water, ...s.warehouse],
       });
-      pushLog('profit', '[海德拉提純器] 消耗 1 AP 過濾冷卻液，產出「100% 冰川純水」。');
+      pushLog(
+        'profit',
+        `[海德拉提純器] ${apCost === 0 ? '冷卻液外洩免費（0 AP）' : '消耗 1 AP '}產出「100% 冰川純水」。`,
+      );
       saveSnapshot(get());
     },
 
@@ -974,6 +1180,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         heat: 0,
         fullyScanned: true,
       });
+      recordDiscovery(['pure_water']);
 
       const cust = s.currentCustomer;
       const isNobleAtWindow = cust?.factionId === 'noble';
@@ -993,18 +1200,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             nobleWaterEggTriggered: true,
             patience: Math.min(100, cust.patience + 20),
           },
-          nobleEggBanner: '當面鼠糞煉水神梗觸發！上層貴族狂讚「北澤冰川精華液真是香極了」打賞 +120 CR！',
+          nobleEggBanner:
+            '當面鼠糞煉水神梗觸發！上層貴族狂讚「北澤冰川精華液真是香極了」打賞 +120 CR！',
         });
         pushLog('easter', `[神梗觸發] 當著${cust.name}的面用鼠糞煉水，對方狂讚香極了並打賞 +120 CR！`);
+        unlockAchievement('beize_master');
       } else {
         set({
           ratWaste: s.ratWaste - 1,
           warehouse: [water, ...s.warehouse],
         });
-        pushLog(
-          'profit',
-          '[海德拉提純器] 0 AP 鼠糞廢液煉水完成，獲得精良級「100% 冰川純水」！',
-        );
+        pushLog('profit', '[海德拉提純器] 0 AP 鼠糞廢液煉水完成，獲得精良級「100% 冰川純水」！');
       }
 
       saveSnapshot(get());
@@ -1030,8 +1236,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     unlockWorkshop: (trackId) => {
       const s = get();
       const meta = WORKSHOP_TRACKS.find((t) => t.id === trackId);
-      if (!meta) return;
-      if (s.workshops[trackId]) return;
+      if (!meta || s.workshops[trackId]) return;
       if (s.credits < meta.unlockCost) {
         soundEngine.playWarningBuzz();
         pushLog('warn', `解鎖「${meta.name}」需要 ${meta.unlockCost.toLocaleString()} CR。`);
@@ -1064,7 +1269,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
 
-      // 依序尋找倉庫中匹配的原料（優先取非過載或最早匹配的）
       const remaining = [...s.warehouse];
       const consumed: GameItem[] = [];
 
@@ -1080,13 +1284,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         remaining.splice(idx, 1);
       }
 
-      // 檢查翻新義體是否誤觸⚡過載爆炸（義體外科手免疫）
-      const hasOverloadedArm =
-        recipe.id === 'refurbish_arm' &&
+      const hasOverloadedPart =
+        (recipe.id === 'refurbish_arm' || recipe.id === 'refurbish_eye') &&
         consumed.some((it) => it.isOverloaded) &&
         !s.selectedTraits.includes('cyber_surgeon');
 
-      if (hasOverloadedArm) {
+      if (hasOverloadedPart) {
         soundEngine.playWarningBuzz();
         const blastPenalty = 180;
         set({
@@ -1097,7 +1300,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         });
         pushLog(
           'danger',
-          `💥 轟！未處理的⚡過載義體在工作台引爆！零件報廢、維修損耗 -${blastPenalty} CR、警戒 +8%！`,
+          `💥 轟！未處理的⚡過載義體在工作台引爆！維修損耗 -${blastPenalty} CR、警戒 +8%！`,
         );
         maybeTriggerRaid();
         saveSnapshot(get());
@@ -1111,6 +1314,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         fullyScanned: true,
       });
 
+      recordDiscovery([outputItem.templateId]);
       set({
         ap: s.ap - recipe.apCost,
         warehouse: [outputItem, ...remaining],
@@ -1120,7 +1324,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       pushLog(
         'profit',
         `[工坊完工] 產出「${outputItem.name}」（估值 ${outputItem.trueValue.toLocaleString()} CR）${
-          recipe.bonusRatWaste ? `，附贈鼠糞廢液 +${recipe.bonusRatWaste}` : ''
+          recipe.bonusRatWaste ? `，附贈鼠糞 +${recipe.bonusRatWaste}` : ''
         }！`,
       );
       saveSnapshot(get());
@@ -1128,11 +1332,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     expandMiningRig: () => {
       const s = get();
-      if (!s.workshops.mining_rig) {
-        soundEngine.playWarningBuzz();
-        pushLog('warn', '請先解鎖「地下算力礦機架」。');
-        return;
-      }
+      if (!s.workshops.mining_rig) return;
       if (s.ap < 1) {
         soundEngine.playWarningBuzz();
         pushLog('warn', '需要 1 AP 來安裝加密晶片。');
@@ -1156,7 +1356,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
       pushLog(
         'profit',
-        `[算力擴充] 成功接入加密晶片！現有礦機 ${s.miningRigCount + 1} 台（每晚被動產出 +${(
+        `[算力擴充] 成功接入加密晶片！現有礦機 ${s.miningRigCount + 1} 台（每晚 +${(
           (s.miningRigCount + 1) *
           380
         ).toLocaleString()} CR）。`,
@@ -1166,11 +1366,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     degaussItem: (uid) => {
       const s = get();
-      if (!s.workshops.degausser) {
-        soundEngine.playWarningBuzz();
-        pushLog('warn', '請先解鎖「電磁消磁洗白箱」。');
-        return;
-      }
+      if (!s.workshops.degausser) return;
       if (s.ap < 1) {
         soundEngine.playWarningBuzz();
         pushLog('warn', '需要 1 AP 才能啟動消磁洗白。');
@@ -1178,10 +1374,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       const item = s.warehouse.find((it) => it.uid === uid);
       if (!item) return;
-      if (item.isDegaussed && item.heat === 0 && !item.isOverloaded) {
-        pushLog('info', `「${item.name}」已是洗白安全狀態。`);
-        return;
-      }
 
       soundEngine.playScannerBeep(260);
       const nextVal = item.isDegaussed ? item.trueValue : Math.round(item.trueValue * 1.3);
@@ -1203,8 +1395,133 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
       pushLog(
         'profit',
-        `[電磁消磁] 「${cleaned.name}」追蹤碼已抹除、過載解除、估值升至 ${cleaned.trueValue.toLocaleString()} CR，警戒 -10%！`,
+        `[電磁消磁] 「${cleaned.name}」洗白完成、估值升至 ${cleaned.trueValue.toLocaleString()} CR，警戒 -10%！`,
       );
+      saveSnapshot(get());
+    },
+
+    /**
+     * 撬開未標記走私盲盒箱（1 AP）
+     */
+    openMysteryCrate: (uid) => {
+      const s = get();
+      if (s.phase !== 'playing') return;
+      if (s.ap < 1) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', '撬開走私盲盒需要 1 AP！');
+        return;
+      }
+      const crateIdx = s.warehouse.findIndex(
+        (it) => it.uid === uid && it.templateId === 'mystery_crate',
+      );
+      if (crateIdx === -1) return;
+
+      const { item: loot, isJackpot } = openMysteryCrateLoot();
+      const nextWarehouse = s.warehouse.filter((it) => it.uid !== uid);
+
+      recordDiscovery([loot.templateId]);
+      if (isJackpot) {
+        soundEngine.playCoinDeal();
+        unlockAchievement('crate_jackpot');
+      } else {
+        soundEngine.playIronShutter();
+      }
+
+      // 若直接開出 AI 主控台破解密鑰卡，同時入庫（可賣給反抗軍或直接當密鑰）
+      set({
+        ap: s.ap - 1,
+        warehouse: [loot, ...nextWarehouse],
+        selectedWarehouseItemId: loot.uid,
+      });
+
+      pushLog(
+        isJackpot ? 'easter' : 'info',
+        `[盲盒開箱] 撬開走私盲盒箱，抽出${isJackpot ? '稀有大獎' : ''}「${loot.name}」（估值 ${loot.trueValue.toLocaleString()} CR${
+          loot.isOverloaded ? ' · ⚡過載易爆' : ''
+        }）！`,
+      );
+      saveSnapshot(get());
+    },
+
+    /**
+     * 黑醫「陳博士」主角自我義體改造
+     */
+    installCyberMod: (modId) => {
+      const s = get();
+      if (s.cyberMods[modId]) return;
+      const def = CYBER_MODS.find((m) => m.id === modId);
+      if (!def) return;
+
+      if (s.credits < def.creditCost) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', `手術費不足！安裝「${def.name}」需要 ${def.creditCost} CR。`);
+        return;
+      }
+
+      let nextWarehouse = [...s.warehouse];
+      if (def.requiredItemId) {
+        const idx = nextWarehouse.findIndex((it) => it.templateId === def.requiredItemId);
+        if (idx === -1) {
+          soundEngine.playWarningBuzz();
+          const reqName = ITEM_MAP[def.requiredItemId]?.name ?? def.requiredItemId;
+          pushLog('warn', `缺少改造核心材料：「${reqName}」！`);
+          return;
+        }
+        nextWarehouse.splice(idx, 1);
+      }
+
+      soundEngine.playPurifyBubbles();
+      set((st) => ({
+        credits: st.credits - def.creditCost,
+        warehouse: nextWarehouse,
+        cyberMods: { ...st.cyberMods, [modId]: true },
+        maxAp: modId === 'bio_liver' ? st.maxAp + 3 : st.maxAp,
+        ap: modId === 'bio_liver' ? st.ap + 3 : st.ap,
+        stashCapacity: modId === 'subdermal_lead' ? st.stashCapacity + 3 : st.stashCapacity,
+      }));
+
+      pushLog('easter', `[黑醫改造成功] 陳博士為你植入「${def.name}」！${def.effectText}`);
+      unlockAchievement('cyber_augmented');
+      saveSnapshot(get());
+    },
+
+    /**
+     * 完成走私船長「紅雀」靠港拍賣大單（2.2x–3.0x 暴利）
+     */
+    fulfillSmugglerOrder: (orderId) => {
+      const s = get();
+      const order = s.smugglerOrders.find((o) => o.id === orderId && !o.fulfilled);
+      if (!order) return;
+
+      const idx = s.warehouse.findIndex((it) => it.templateId === order.templateId);
+      if (idx === -1) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', `倉庫中沒有「${order.itemName}」可交付紅雀拍賣大單！`);
+        return;
+      }
+
+      const nextWarehouse = [...s.warehouse];
+      nextWarehouse.splice(idx, 1);
+
+      soundEngine.playCoinDeal();
+      set((st) => ({
+        credits: st.credits + order.payout,
+        warehouse: nextWarehouse,
+        totalDeals: st.totalDeals + 1,
+        factionRep: {
+          ...st.factionRep,
+          smuggler: clampNumber(st.factionRep.smuggler + 12, -50, 100),
+        },
+        smugglerOrders: st.smugglerOrders.map((o) =>
+          o.id === orderId ? { ...o, fulfilled: true } : o,
+        ),
+      }));
+
+      pushLog(
+        'easter',
+        `[紅雀拍賣大單成交] 交付「${order.itemName}」（${order.multiplier}x 天價），豪賺 +${order.payout.toLocaleString()} CR！`,
+      );
+      unlockAchievement('redfinch_vip');
       saveSnapshot(get());
     },
 
@@ -1212,7 +1529,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const s = get();
       if (s.stash.length >= s.stashCapacity) {
         soundEngine.playWarningBuzz();
-        pushLog('warn', `鉛板暗格已滿（${s.stash.length}/${s.stashCapacity}），可向王哥擴充暗格！`);
+        pushLog('warn', `鉛板暗格已滿（${s.stash.length}/${s.stashCapacity}）！`);
         return;
       }
       const item = s.warehouse.find((it) => it.uid === uid);
@@ -1267,14 +1584,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         warehouse: s.warehouse.filter((it) => !hideIds.has(it.uid)),
         stash: [...toHide, ...s.stash],
       });
-      pushLog(
-        'profit',
-        `一鍵緊急藏匿完成！已將 ${toHide.length} 件高熱度贓物塞入鉛板暗格${
-          hotItems.length > toHide.length
-            ? `（仍有 ${hotItems.length - toHide.length} 件超出容量）`
-            : '，倉庫暫時安全！'
-        }`,
-      );
+      pushLog('profit', `一鍵藏匿完成！已將 ${toHide.length} 件高熱度贓物塞入鉛板暗格。`);
       saveSnapshot(get());
     },
 
@@ -1283,10 +1593,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const item = s.warehouse.find((it) => it.uid === uid);
       if (!item) return;
       soundEngine.playClick();
-      set({
-        warehouse: s.warehouse.filter((it) => it.uid !== uid),
-      });
-      pushLog('info', `已將「${item.name}」投入廢料粉碎管銷毀。`);
+      set({ warehouse: s.warehouse.filter((it) => it.uid !== uid) });
+      pushLog('info', `已銷毀「${item.name}」。`);
       saveSnapshot(get());
     },
 
@@ -1301,14 +1609,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
 
       soundEngine.playCoinDeal();
-
       if (entry.type === 'material' && entry.itemTemplateId) {
         const bought = createGameItem(entry.itemTemplateId, {
           quality: 'standard',
-          heat: 0,
+          heat: entry.itemTemplateId === 'mystery_crate' ? 25 : 0,
           isOverloaded: false,
           fullyScanned: true,
         });
+        recordDiscovery([bought.templateId], ['wang']);
         set({
           credits: s.credits - entry.price,
           warehouse: [bought, ...s.warehouse],
@@ -1332,7 +1640,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           credits: s.credits - entry.price,
           alert: clampNumber(s.alert - 28, 0, 100),
         });
-        pushLog('profit', '[訊號干擾] 一次性干擾器啟動，AI 監控警戒大幅下降 -28%！');
+        pushLog('profit', '[訊號干擾] 一次性干擾器啟動，AI 警戒 -28%！');
       }
 
       saveSnapshot(get());
@@ -1344,12 +1652,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const hotCount = s.warehouse.filter((it) => it.heat >= HOT_ITEM_THRESHOLD).length;
       const bribeCost = Math.max(240, Math.round(s.day * 90 + hotCount * 110));
+      const raidSeconds = s.cyberMods.subdermal_lead
+        ? SUBDERMAL_RAID_DURATION_SECONDS
+        : RAID_DURATION_SECONDS;
 
       soundEngine.playRaidSiren();
       set({
         raid: {
           active: true,
-          secondsLeft: RAID_DURATION_SECONDS,
+          secondsLeft: raidSeconds,
           bribeCost,
           resolvedMessage: null,
         },
@@ -1358,7 +1669,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
       pushLog(
         'danger',
-        `🚨 AI 典獄長突襲查房！15 秒內把熱度 ≥ 40% 贓物藏進暗格，或支付 ${bribeCost} CR 賄賂！`,
+        `🚨 AI 典獄長突襲查房！${raidSeconds} 秒內藏進暗格、賄賂或投擲 EMP 手雷！`,
       );
     },
 
@@ -1370,17 +1681,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         if (s.raid.secondsLeft <= 6) {
           soundEngine.playRaidSiren();
         }
-        set({
-          raid: { ...s.raid, secondsLeft: s.raid.secondsLeft - 1 },
-        });
+        set({ raid: { ...s.raid, secondsLeft: s.raid.secondsLeft - 1 } });
         return;
       }
 
-      // 倒數歸零：執行查房搜查結算
       const outcome = evaluateRaidOutcome(s.warehouse);
       if (outcome.confiscatedIds.length > 0) {
         soundEngine.playWarningBuzz();
-        const msg = `搜查結束！AI 沒收了 ${outcome.confiscatedIds.length} 件未藏匿高危贓物並罰款 ${outcome.fine.toLocaleString()} CR。`;
+        const msg = `搜查結束！AI 沒收 ${outcome.confiscatedIds.length} 件高危贓物並罰款 ${outcome.fine.toLocaleString()} CR。`;
         set({
           warehouse: outcome.keptItems,
           credits: Math.max(0, s.credits - outcome.fine),
@@ -1406,7 +1714,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!s.raid.active) return;
       if (s.credits < s.raid.bribeCost) {
         soundEngine.playWarningBuzz();
-        pushLog('warn', `賄賂金額不足（需要 ${s.raid.bribeCost.toLocaleString()} CR），快藏暗格！`);
+        pushLog('warn', `賄賂金額不足（需要 ${s.raid.bribeCost.toLocaleString()} CR）！`);
         return;
       }
 
@@ -1414,15 +1722,41 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         credits: s.credits - s.raid.bribeCost,
         alert: clampNumber(s.alert - 26, 0, 100),
-        raid: {
-          ...DEFAULT_RAID,
-          resolvedMessage: `已悄悄轉帳 ${s.raid.bribeCost.toLocaleString()} CR 賄賂巡檢系統，無人機覆寫日誌離去。`,
-        },
+        raid: { ...DEFAULT_RAID, resolvedMessage: '賄賂成功，巡檢無人機撤離。' },
       });
-      pushLog(
-        'profit',
-        `[賄賂成功] 花費 ${s.raid.bribeCost.toLocaleString()} CR 買通 AI 查房系統，警戒 -26%。`,
-      );
+      pushLog('profit', `[賄賂成功] 支付 ${s.raid.bribeCost.toLocaleString()} CR，警戒 -26%。`);
+      saveSnapshot(get());
+    },
+
+    /**
+     * 查房時投擲「土製 EMP 脈衝手雷」：瞬間癱瘓無人機、0 損失且警戒 -30%
+     */
+    throwEmpGrenadeInRaid: () => {
+      const s = get();
+      if (!s.raid.active) return;
+
+      const wIdx = s.warehouse.findIndex((it) => it.templateId === 'emp_grenade');
+      const sIdx = wIdx === -1 ? s.stash.findIndex((it) => it.templateId === 'emp_grenade') : -1;
+      if (wIdx === -1 && sIdx === -1) {
+        soundEngine.playWarningBuzz();
+        pushLog('warn', '倉庫與暗格中都沒有「土製 EMP 脈衝手雷」！');
+        return;
+      }
+
+      const nextWarehouse = [...s.warehouse];
+      const nextStash = [...s.stash];
+      if (wIdx !== -1) nextWarehouse.splice(wIdx, 1);
+      else nextStash.splice(sIdx, 1);
+
+      soundEngine.playScannerBeep(420);
+      set({
+        warehouse: nextWarehouse,
+        stash: nextStash,
+        alert: clampNumber(s.alert - 30, 0, 100),
+        raid: { ...DEFAULT_RAID, resolvedMessage: 'EMP 手雷精準癱瘓 AI 無人機！' },
+      });
+      pushLog('easter', '💣 投擲土製 EMP 脈衝手雷！紅眼無人機當場宕機墜毀，0 損失且警戒 -30%！');
+      unlockAchievement('emp_expert');
       saveSnapshot(get());
     },
 
@@ -1430,28 +1764,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const s = get();
       if (s.phase !== 'playing' || s.raid.active) return;
 
-      // 1. 地下算力礦機每日被動產出
       const miningProfit = s.miningRigCount * 380;
       const miningAlertAdded = s.miningRigCount * 4;
-
-      // 2. 海德拉自動導料管每晚產 1 瓶純水
       const autoWaterProduced = s.workshops.hydraAutoPipe ? 1 : 0;
-
-      // 3. 倉庫中的變異鼠（含金眼鼠）每晚自動產鼠糞廢液
       const ratWasteProduced = s.warehouse.filter(
         (it) => it.templateId === 'mutant_rat' || it.templateId === 'golden_mutant_rat',
       ).length;
-
-      // 4. 潔癖雙手每晚額外 -5% 警戒
       const cleanHandsAlertDelta = s.selectedTraits.includes('clean_hands') ? -5 : 0;
 
-      // 5. 氧氣計費鎖每 3 天結算
+      // 結算到期高利貸當票
+      const pawnOutcome = resolveDuePawnTickets(s.pawnTickets, s.day);
+      const nextResolvedPawnCount = s.resolvedPawnCount + pawnOutcome.reports.length;
+
       const oxygenBillDue = getOxygenBillForDay(s.day);
-      const creditsBeforeBill = s.credits + miningProfit;
+      const creditsBeforeBill = s.credits + miningProfit + pawnOutcome.totalPayout;
       const canPayBill = creditsBeforeBill >= oxygenBillDue;
       const remainingCredits = canPayBill ? creditsBeforeBill - oxygenBillDue : creditsBeforeBill;
 
-      const nextWarehouse = [...s.warehouse];
+      const nextWarehouse = [...pawnOutcome.forfeitedItems, ...s.warehouse];
       if (autoWaterProduced > 0) {
         nextWarehouse.unshift(
           createGameItem('pure_water', { quality: 'standard', heat: 0, fullyScanned: true }),
@@ -1465,6 +1795,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       );
       const nextDay = s.day + 1;
       const nextDayIsRiot = isRiotNight(nextDay, s.selectedTraits);
+      const nextDaySmugglerDocked = isSmugglerDockDay(nextDay);
+      const nextEventId = rollDailyEvent(nextDay);
 
       const summary: NightSummaryData = {
         completedDay: s.day,
@@ -1474,17 +1806,26 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         autoWaterProduced,
         ratWasteProduced,
         cleanHandsAlertDelta,
+        pawnResolutions: pawnOutcome.reports,
         oxygenBillDue,
         oxygenBillPaid: canPayBill,
         nextDayIsRiot,
+        nextDaySmugglerDocked,
+        nextEventTitle: DAILY_EVENT_MAP[nextEventId].title,
         remainingCredits,
       };
+
+      if (nextResolvedPawnCount >= 2) {
+        unlockAchievement('pawn_reaper');
+      }
 
       if (!canPayBill) {
         soundEngine.playWarningBuzz();
         set({
           credits: remainingCredits,
           warehouse: nextWarehouse,
+          pawnTickets: pawnOutcome.remainingTickets,
+          resolvedPawnCount: nextResolvedPawnCount,
           ratWaste: s.ratWaste + ratWasteProduced,
           nightSummary: summary,
           phase: 'gameover',
@@ -1498,7 +1839,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         credits: remainingCredits,
         alert: nextAlert,
         warehouse: nextWarehouse,
+        pawnTickets: pawnOutcome.remainingTickets,
+        resolvedPawnCount: nextResolvedPawnCount,
         ratWaste: s.ratWaste + ratWasteProduced,
+        dailyEventId: nextEventId,
         nightSummary: summary,
         phase: 'night_summary',
       });
@@ -1508,6 +1852,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const s = get();
       const nextDay = s.day + 1;
       const nextIsRiot = isRiotNight(nextDay, s.selectedTraits);
+      const smugglerDocked = isSmugglerDockDay(nextDay);
+      const smugglerOrders = smugglerDocked ? generateSmugglerOrders(nextDay) : [];
 
       const firstCustomer = generateCustomer({
         day: nextDay,
@@ -1516,13 +1862,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         warehouse: s.warehouse,
         factionRep: s.factionRep,
         selectedTraits: s.selectedTraits,
+        dailyEventId: s.dailyEventId,
+        cyberMods: s.cyberMods,
       });
+
+      const ev = DAILY_EVENT_MAP[s.dailyEventId];
+      recordDiscovery(
+        firstCustomer.offeredItem ? [firstCustomer.offeredItem.templateId] : [],
+        smugglerDocked ? [firstCustomer.factionId, 'smuggler'] : [firstCustomer.factionId],
+      );
 
       soundEngine.playIronShutter();
       set({
         phase: 'playing',
         day: nextDay,
         ap: s.maxAp,
+        smugglerOrders,
         nightSummary: null,
         currentCustomer: firstCustomer,
         customersServedToday: 1,
@@ -1530,10 +1885,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         logs: [
           createLog(
             nextDay,
-            nextIsRiot ? 'danger' : 'info',
-            nextIsRiot
-              ? `⚡ 第 ${nextDay} 日【斷電暴動夜】降臨！AI 監控離線，全場黑市售價 ×2.0！`
-              : `第 ${nextDay} 日夜班開始，AP 已恢復至 ${s.maxAp}。`,
+            nextIsRiot ? 'danger' : smugglerDocked ? 'easter' : 'info',
+            `${
+              nextIsRiot ? '⚡【斷電暴動夜】售價 ×2.0！' : ''
+            }${
+              smugglerDocked ? '🏴‍☠️【船長紅雀靠港】3 筆 2.2x–3.0x 限時拍賣大單上線！' : ''
+            }今晚事件：【${ev.title}】— ${ev.description}`,
           ),
           ...s.logs,
         ].slice(0, 50),

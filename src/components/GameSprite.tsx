@@ -49,6 +49,9 @@ export const GameSprite: React.FC<GameSpriteProps> = ({
         alt={alt}
         referrerPolicy="no-referrer"
         draggable={false}
+        onLoad={(e) => {
+          if (e.currentTarget.naturalWidth === 0) setFailed(true);
+        }}
         onError={() => setFailed(true)}
         className={`max-w-full max-h-full object-contain pixel-art ${imgClassName}`}
       />

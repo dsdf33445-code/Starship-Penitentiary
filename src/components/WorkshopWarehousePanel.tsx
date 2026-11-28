@@ -11,8 +11,13 @@ import {
   KeyRound,
   Cpu,
   Magnet,
+  FileText,
+  Sparkles,
+  Check,
+  Ship,
 } from 'lucide-react';
 import {
+  CYBER_MODS,
   ESCAPE_POD_COST,
   HOT_ITEM_THRESHOLD,
   HYDRA_AUTO_PIPE_COST,
@@ -39,11 +44,12 @@ const FILTER_TABS: readonly { id: WarehouseFilter; label: string }[] = [
 ];
 
 /**
- * 右欄（桌面）／第 3 分頁（手機）：4 分頁黑工坊與倉儲系統
+ * 右欄（桌面）／第 3 分頁（手機）：5 分頁黑工坊、倉儲與當票改造系統
  * 1. 工作台（6 大黑工坊流派 + 四重終局進度）
- * 2. 倉庫（5 類篩選 + 一鍵藏高熱度 + 直接向鐵窗客人出售）
+ * 2. 倉庫（5 類篩選 + 一鍵藏高熱度 + 盲盒開箱 + 直接向鐵窗客人出售）
  * 3. 暗格（鉛板掃描盲區管理）
- * 4. 王哥批發（低價原料與永久升級）
+ * 4. 王哥批發（低價原料、走私盲盒與永久升級）
+ * 5. 當票改造（3 天高利貸當票追蹤 + 黑醫陳博士自我義體改造 + 紅雀靠港狀態）
  */
 export const WorkshopWarehousePanel: React.FC = () => {
   const day = useGameStore((s) => s.day);
@@ -58,6 +64,10 @@ export const WorkshopWarehousePanel: React.FC = () => {
   const ratWaste = useGameStore((s) => s.ratWaste);
   const miningRigCount = useGameStore((s) => s.miningRigCount);
   const workshops = useGameStore((s) => s.workshops);
+  const cyberMods = useGameStore((s) => s.cyberMods);
+  const pawnTickets = useGameStore((s) => s.pawnTickets);
+  const smugglerOrders = useGameStore((s) => s.smugglerOrders);
+  const dailyEventId = useGameStore((s) => s.dailyEventId);
   const kingInvested = useGameStore((s) => s.kingInvested);
   const rebelKeys = useGameStore((s) => s.rebelKeys);
   const rightTab = useGameStore((s) => s.rightTab);
@@ -67,6 +77,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
   const setWarehouseFilter = useGameStore((s) => s.setWarehouseFilter);
   const selectWarehouseItem = useGameStore((s) => s.selectWarehouseItem);
   const setMobileTab = useGameStore((s) => s.setMobileTab);
+  const setSmugglerModalOpen = useGameStore((s) => s.setSmugglerModalOpen);
 
   const craftHydraCoolant = useGameStore((s) => s.craftHydraCoolant);
   const craftHydraRatPoop = useGameStore((s) => s.craftHydraRatPoop);
@@ -75,6 +86,8 @@ export const WorkshopWarehousePanel: React.FC = () => {
   const craftWorkshopRecipe = useGameStore((s) => s.craftWorkshopRecipe);
   const expandMiningRig = useGameStore((s) => s.expandMiningRig);
   const degaussItem = useGameStore((s) => s.degaussItem);
+  const openMysteryCrate = useGameStore((s) => s.openMysteryCrate);
+  const installCyberMod = useGameStore((s) => s.installCyberMod);
 
   const moveToStash = useGameStore((s) => s.moveToStash);
   const moveFromStash = useGameStore((s) => s.moveFromStash);
@@ -86,8 +99,11 @@ export const WorkshopWarehousePanel: React.FC = () => {
   const buyEscapePod = useGameStore((s) => s.buyEscapePod);
 
   const riot = isRiotNight(day, selectedTraits);
+  const coolantFree = dailyEventId === 'coolant_leak';
   const hotWarehouseCount = warehouse.filter((it) => it.heat >= HOT_ITEM_THRESHOLD).length;
   const chipCount = warehouse.filter((it) => it.templateId === 'encrypted_chip').length;
+  const installedModCount = Object.values(cyberMods).filter(Boolean).length;
+  const openSmugglerCount = smugglerOrders.filter((o) => !o.fulfilled).length;
 
   const filteredWarehouse = warehouse.filter((item) => {
     if (warehouseFilter === 'all') return true;
@@ -99,23 +115,29 @@ export const WorkshopWarehousePanel: React.FC = () => {
   });
 
   const subTabs: { id: RightPanelTabId; label: string; badge?: string; icon: React.ReactNode }[] = [
-    { id: 'workshop', label: '工作台', icon: <Wrench className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: 'workshop', label: '工作台', icon: <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> },
     {
       id: 'warehouse',
       label: '倉庫',
       badge: String(warehouse.length),
-      icon: <Package className="h-3.5 w-3.5" aria-hidden="true" />,
+      icon: <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'stash',
       label: '暗格',
       badge: `${stash.length}/${stashCapacity}`,
-      icon: <Lock className="h-3.5 w-3.5" aria-hidden="true" />,
+      icon: <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'wholesale',
-      label: '王哥批發',
-      icon: <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />,
+      label: '批發',
+      icon: <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'pawn_mods',
+      label: '當票改造',
+      badge: pawnTickets.length > 0 ? `${pawnTickets.length}單` : `${installedModCount}/3`,
+      icon: <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
     },
   ];
 
@@ -127,11 +149,11 @@ export const WorkshopWarehousePanel: React.FC = () => {
       aria-label="黑工坊與倉儲系統"
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-800 bg-[#0d1420]"
     >
-      {/* 頂部 4 分頁切換列 */}
+      {/* 頂部 5 分頁切換列 */}
       <div
         role="tablist"
         aria-label="工坊倉儲分頁"
-        className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-800 bg-[#0a1019] p-1.5"
+        className="grid shrink-0 grid-cols-5 gap-1 border-b border-slate-800 bg-[#0a1019] p-1.5"
       >
         {subTabs.map((tab) => {
           const active = rightTab === tab.id;
@@ -140,21 +162,22 @@ export const WorkshopWarehousePanel: React.FC = () => {
               key={tab.id}
               type="button"
               role="tab"
+              data-testid={`right-tab-${tab.id}`}
               aria-selected={active}
               onClick={() => setRightTab(tab.id)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded px-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+              className={`flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded px-0.5 text-[10px] font-bold transition-colors sm:text-[11px] ${
                 active
                   ? 'bg-amber-500 text-[#090d14]'
                   : 'bg-[#121b2a] text-slate-300 hover:bg-[#1a263a]'
               }`}
             >
-              <div className="flex items-center gap-1">
+              <div className="flex items-center justify-center gap-0.5 max-w-full">
                 {tab.icon}
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
               </div>
               {tab.badge && (
                 <span
-                  className={`font-mono-num text-[10px] leading-none ${
+                  className={`font-mono-num text-[9px] leading-none sm:text-[10px] ${
                     active ? 'text-[#090d14]/85' : 'text-slate-400'
                   }`}
                 >
@@ -197,11 +220,11 @@ export const WorkshopWarehousePanel: React.FC = () => {
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  disabled={ap < 1}
+                  disabled={!coolantFree && ap < 1}
                   onClick={() => craftHydraCoolant()}
                   className="min-h-[44px] rounded border border-cyan-500/40 bg-cyan-950/40 px-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-900/55 disabled:opacity-40"
                 >
-                  冷卻液煉水 (1 AP)
+                  {coolantFree ? '冷卻液煉水 (0 AP 限時)' : '冷卻液煉水 (1 AP)'}
                 </button>
                 <button
                   type="button"
@@ -265,13 +288,17 @@ export const WorkshopWarehousePanel: React.FC = () => {
                     )}
                   </div>
 
-                  {/* 解鎖後的操作區 */}
+                  {/* 解鎖後的配方操作區 */}
                   {unlocked && recipes.length > 0 && (
                     <div className="space-y-1.5">
                       {recipes.map((recipe) => {
-                        const reqSummary = recipe.requiredItems
-                          .map((id) => ITEM_MAP[id]?.name ?? id)
-                          .join(' + ');
+                        const reqParts = recipe.requiredItems.map(
+                          (id) => ITEM_MAP[id]?.name ?? id,
+                        );
+                        if (recipe.requiredRatWaste) {
+                          reqParts.push(`鼠糞 ×${recipe.requiredRatWaste}`);
+                        }
+                        const reqSummary = reqParts.join(' + ');
                         return (
                           <button
                             key={recipe.id}
@@ -299,7 +326,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
 
                   {/* 地下算力礦機架專屬介面 */}
                   {unlocked && track.id === 'mining_rig' && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
                       <div className="flex items-center justify-between text-xs text-slate-300">
                         <span>運作中礦機：{miningRigCount} 台</span>
                         <span className="font-mono-num text-emerald-400 font-bold">
@@ -312,7 +339,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
                         onClick={() => expandMiningRig()}
                         className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded border border-cyan-500/45 bg-cyan-950/35 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-900/50 disabled:opacity-40"
                       >
-                        <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                        <Cpu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>投入加密限制晶片擴充礦機（現有 {chipCount} 片 · 1 AP）</span>
                       </button>
                     </div>
@@ -401,7 +428,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
           </>
         )}
 
-        {/* ================= 分頁 2：倉庫（5 類篩選 + 一鍵藏高熱度） ================= */}
+        {/* ================= 分頁 2：倉庫（5 類篩選 + 盲盒開箱 + 一鍵藏高熱度） ================= */}
         {rightTab === 'warehouse' && (
           <>
             <div className="flex flex-col gap-1.5">
@@ -428,7 +455,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
                 onClick={() => hideAllHotItems()}
                 className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded border border-red-500/55 bg-red-950/40 px-3 text-xs font-bold text-red-200 hover:bg-red-900/55 disabled:opacity-40"
               >
-                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   一鍵藏高熱度贓物（倉庫裸露 {hotWarehouseCount} 件 · 暗格剩 {stashCapacity - stash.length} 格）
                 </span>
@@ -443,6 +470,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
               <div className="space-y-2">
                 {filteredWarehouse.map((item) => {
                   const isHot = item.heat >= HOT_ITEM_THRESHOLD;
+                  const isCrate = item.templateId === 'mystery_crate';
                   const estSellPrice = currentCustomer
                     ? calculateSellPriceToCustomer({
                         item,
@@ -450,6 +478,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
                         factionRep: factionRep[currentCustomer.factionId] ?? 0,
                         selectedTraits,
                         isRiot: riot,
+                        dailyEventId,
                       })
                     : item.trueValue;
 
@@ -459,7 +488,9 @@ export const WorkshopWarehousePanel: React.FC = () => {
                       className={`rounded border p-2.5 ${
                         isHot
                           ? 'border-red-500/45 bg-[#1a1016]'
-                          : 'border-slate-800 bg-[#101826]'
+                          : isCrate
+                            ? 'border-amber-400/55 bg-[#19160f]'
+                            : 'border-slate-800 bg-[#101826]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -496,9 +527,28 @@ export const WorkshopWarehousePanel: React.FC = () => {
                                 <span className="text-emerald-400">反抗軍關鍵資</span>
                               </>
                             )}
+                            {item.templateId === 'emp_grenade' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-cyan-300 font-semibold">查房可用</span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
+
+                      {/* 走私盲盒專屬撬開開箱鈕 */}
+                      {isCrate && (
+                        <button
+                          type="button"
+                          disabled={ap < 1}
+                          onClick={() => openMysteryCrate(item.uid)}
+                          className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded bg-amber-500 px-3 text-xs font-bold text-[#090d14] hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500"
+                        >
+                          <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>撬開走私盲盒開箱（1 AP · 機率出典獄長金卡／異星孢子）</span>
+                        </button>
+                      )}
 
                       <div className="mt-2 grid grid-cols-3 gap-1.5">
                         <button
@@ -558,7 +608,7 @@ export const WorkshopWarehousePanel: React.FC = () => {
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-slate-400">
-                藏於鉛板暗格內的違禁品可 100% 躲過 AI 典獄長 15 秒查房掃描。
+                藏於鉛板暗格內的違禁品可 100% 躲過 AI 典獄長查房掃描。
               </p>
             </div>
 
@@ -604,9 +654,22 @@ export const WorkshopWarehousePanel: React.FC = () => {
         {/* ================= 分頁 4：王哥地下批發 ================= */}
         {rightTab === 'wholesale' && (
           <div className="space-y-2">
-            <p className="text-[11px] text-slate-400">
-              王哥黑市批發站：現金現貨零熱度原料，以及永久性 W-404 設施改裝。
-            </p>
+            {/* 王哥立繪與批發簡介 */}
+            <div className="flex items-center gap-2.5 rounded border border-amber-500/35 bg-[#121a28] p-2.5">
+              <GameSprite
+                src="/assets/npc_wang_wholesale.png"
+                alt="地下批發商王哥"
+                fallbackIcon="🧳"
+                className="h-12 w-12 shrink-0 rounded border border-amber-500/40 bg-[#090d14] p-1"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-amber-300">地下批發商「王哥」</div>
+                <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                  「現金現貨零熱度原料、限量走私盲盒，還有 W-404 永久暗格改裝，全艦最公道！」
+                </p>
+              </div>
+            </div>
+
             {WHOLESALE_CATALOG.map((entry) => {
               const ownedCount = entry.itemTemplateId
                 ? countInWarehouse(entry.itemTemplateId)
@@ -653,7 +716,191 @@ export const WorkshopWarehousePanel: React.FC = () => {
             })}
           </div>
         )}
+
+        {/* ================= 分頁 5：高利貸當票 + 黑醫陳博士改造 + 紅雀靠港 ================= */}
+        {rightTab === 'pawn_mods' && (
+          <div className="space-y-3">
+            {/* 1. 進行中的 3 天高利貸當票 */}
+            <div className="rounded border border-violet-500/40 bg-[#121224] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-violet-200">
+                  進行中的 3 天高利貸當票（35% 利息）
+                </h3>
+                <span className="font-mono-num text-[11px] text-violet-300">
+                  {pawnTickets.length} 張
+                </span>
+              </div>
+
+              {pawnTickets.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  尚無進行中當票。在鐵窗點擊「3 天當票」放款 75% 本金，到期 70% 連本帶利回贖、30% 免費斷當沒收！
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {pawnTickets.map((ticket) => {
+                    const daysLeft = Math.max(0, ticket.dueDay - day);
+                    return (
+                      <div
+                        key={ticket.id}
+                        className="flex items-center justify-between gap-2 rounded border border-violet-500/30 bg-[#0d1020] p-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <GameSprite
+                            src={ticket.item.sprite}
+                            alt={ticket.item.name}
+                            fallbackIcon={ticket.item.fallbackIcon}
+                            className="h-9 w-9 shrink-0 rounded border border-slate-700 bg-[#090d14] p-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold text-slate-100">
+                              {ticket.item.name}
+                            </div>
+                            <div className="truncate text-[10px] text-slate-400">
+                              典當人：{ticket.customerName} · 放款 {ticket.principal} CR
+                            </div>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono-num">
+                          <div className="text-xs font-bold text-emerald-400">
+                            +{ticket.redemptionTotal} CR
+                          </div>
+                          <div className="text-[10px] text-violet-300">
+                            D{ticket.dueDay} 到期（剩 {daysLeft} 天）
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 2. 黑醫「陳博士」自我義體改造診所 */}
+            <div className="rounded border border-teal-500/40 bg-[#0f1c22] p-2.5 space-y-2">
+              <div className="flex items-center gap-2.5">
+                <GameSprite
+                  src="/assets/npc_corrupt_doc.png"
+                  alt="黑市醫生陳博士"
+                  fallbackIcon="🩺"
+                  className="h-12 w-12 shrink-0 rounded border border-teal-500/40 bg-[#090d14] p-1"
+                />
+                <div className="min-w-0">
+                  <h3 className="text-xs font-bold text-teal-200">
+                    黑市醫生「陳博士」義體改造診所
+                  </h3>
+                  <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                    「躺上手術台，裝幾件軍規插件，全艦 3 件裝滿解鎖隱藏賽博成就！」
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {CYBER_MODS.map((mod) => {
+                  const installed = cyberMods[mod.id];
+                  const hasReqItem =
+                    !mod.requiredItemId || countInWarehouse(mod.requiredItemId) > 0;
+                  const reqItemName = mod.requiredItemId
+                    ? ITEM_MAP[mod.requiredItemId]?.name ?? mod.requiredItemId
+                    : null;
+                  const canInstall =
+                    !installed && credits >= mod.creditCost && hasReqItem;
+
+                  return (
+                    <div
+                      key={mod.id}
+                      className={`rounded border p-2.5 ${
+                        installed
+                          ? 'border-emerald-500/50 bg-emerald-950/20'
+                          : 'border-slate-700/90 bg-[#101826]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <GameSprite
+                            src={mod.sprite}
+                            alt={mod.name}
+                            fallbackIcon={mod.fallbackIcon}
+                            className="h-10 w-10 shrink-0 rounded border border-slate-700 bg-[#090d14] p-1"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-100">
+                              {mod.name}
+                            </div>
+                            <p className="mt-0.5 text-[11px] leading-snug text-slate-300">
+                              {mod.effectText}
+                            </p>
+                            {reqItemName && !installed && (
+                              <div
+                                className={`mt-1 text-[10px] font-semibold ${
+                                  hasReqItem ? 'text-emerald-400' : 'text-amber-300'
+                                }`}
+                              >
+                                需備妥：{reqItemName}（倉庫 {countInWarehouse(mod.requiredItemId!)} 件）
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {installed ? (
+                          <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/60 px-2.5 text-[11px] font-bold text-emerald-300 whitespace-nowrap">
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            已植入
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canInstall}
+                            onClick={() => installCyberMod(mod.id)}
+                            className="min-h-[44px] shrink-0 rounded bg-teal-400 px-3 text-xs font-bold text-[#090d14] hover:bg-teal-300 disabled:bg-slate-800 disabled:text-slate-500 font-mono-num whitespace-nowrap"
+                          >
+                            植入 {mod.creditCost} CR
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. 深空走私船長「紅雀」定期靠港狀態 */}
+            <div className="rounded border border-rose-500/40 bg-[#1c1018] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <GameSprite
+                    src="/assets/npc_smuggler_captain.png"
+                    alt="深空走私船長紅雀"
+                    fallbackIcon="🏴‍☠️"
+                    className="h-11 w-11 shrink-0 rounded border border-rose-500/40 bg-[#090d14] p-1"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-rose-200">
+                      走私船長「紅雀」定期拍賣
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      {smugglerOrders.length > 0
+                        ? `靠港中！剩餘 ${openSmugglerCount} 筆 2.2x~3.0x 超高價急單`
+                        : '每第 3、6、9、12、15、18 日秘密靠港，高價掃貨！'}
+                    </p>
+                  </div>
+                </div>
+
+                {smugglerOrders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSmugglerModalOpen(true)}
+                    className="flex min-h-[44px] shrink-0 items-center gap-1 rounded bg-rose-500 px-3 text-xs font-bold text-white hover:bg-rose-400 whitespace-nowrap"
+                  >
+                    <Ship className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>查看急單</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );
 };
+

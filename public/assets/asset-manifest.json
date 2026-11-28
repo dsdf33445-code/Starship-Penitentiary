@@ -1,0 +1,41 @@
+{
+  "project": "星艦重刑艙：可能是拆的 (Starship Penitentiary: Probably Salvaged)",
+  "pwa_icons": [
+    "/pwa-192x192.png",
+    "/pwa-512x512.png"
+  ],
+  "backgrounds": {
+    "normal": "/assets/bg_corridor.jpg",
+    "riot": "/assets/bg_riot_corridor.jpg",
+    "cover": "/assets/cover_16x9.jpg",
+    "promo": "/assets/promo_9x16.jpg"
+  },
+  "npcs": {
+    "warden": "/assets/npc_ai_guard.png",
+    "iron": "/assets/npc_iron_limb.png",
+    "noble": "/assets/npc_aristocrat.png",
+    "rebel": "/assets/npc_rebel_hacker.png"
+  },
+  "items": {
+    "cyber_arm": "/assets/item_cyber_arm.png",
+    "pure_water": "/assets/item_pure_water.png",
+    "hydra_purifier": "/assets/item_hydra_purifier.png",
+    "military_battery": "/assets/item_military_battery.png",
+    "encrypted_chip": "/assets/item_encrypted_chip.png",
+    "bio_mushrooms": "/assets/item_bio_mushrooms.png",
+    "mutant_rat": "/assets/item_mutant_rat.png",
+    "contraband_booze": "/assets/item_contraband_booze.png",
+    "med_stim": "/assets/item_med_stim.png",
+    "mod_blaster": "/assets/item_mod_blaster.png",
+    "nutrient_pod": "/assets/item_nutrient_pod.png",
+    "gold_watch": "/assets/item_gold_watch.png"
+  },
+  "tools_and_props": {
+    "spectral_scanner": "/assets/tool_spectral_scanner.png",
+    "serial_reader": "/assets/tool_serial_reader.png",
+    "voltage_clamp": "/assets/tool_voltage_clamp.png",
+    "ai_drone": "/assets/prop_ai_drone.png",
+    "mining_rig": "/assets/prop_mining_rig.png",
+    "escape_pod": "/assets/prop_escape_pod.png"
+  }
+}
